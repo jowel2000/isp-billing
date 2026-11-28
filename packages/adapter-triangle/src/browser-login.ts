@@ -189,11 +189,8 @@ export async function browserLogin(options: BrowserLoginOptions): Promise<Browse
       ).catch(() => undefined);
     }
 
-    if (page.url().includes('verify-otp')) {
-      const bodyText = await page.locator('body').innerText().catch(() => '');
-      throw new Error(`OTP_VERIFY_FAILED: ${bodyText.slice(0, 200)}`);
-    }
-
+    // The SPA can keep the /verify-otp/ URL briefly while already rendering the
+    // dashboard, so never fail on the URL alone. Only the token matters.
     await progress('capturing_session', 'Capturing session tokens...');
     const tokens = await page.evaluate(() => {
       const ls = (globalThis as unknown as {
