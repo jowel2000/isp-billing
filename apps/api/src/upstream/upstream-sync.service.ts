@@ -1159,52 +1159,66 @@ export class UpstreamSyncService implements OnModuleInit {
 
     if (scope.areas) {
       try {
-        const rows: Array<Record<string, unknown>> = [];
-        let page = 1;
-        let lastPage = 1;
-        do {
-          const { rows: batch, lastPage: lp } = extractList(
-            await client.getSetupAreas({ page, per_page: 100 }),
-          );
-          rows.push(...batch);
-          lastPage = lp;
-          page += 1;
-        } while (page <= Math.min(lastPage, 100));
+        // Upstream "Network Overview": one row per area with all counters.
+        const { rows } = extractList(await client.getAreaSummary());
 
         report.areas.fetched = rows.length;
         for (const item of rows) {
           const name = str(item.area_name ?? item.name ?? item.title);
           if (!name) continue;
-          const upstreamId = str(item.id ?? item.uid);
+          const upstreamId = str(item.area_id ?? item.id ?? item.uid);
           const district = str(item.district_name ?? item.district);
           const thana = str(item.upazila_name ?? item.thana_name ?? item.thana ?? item.thane);
 
           const existing = await this.prisma.area.findFirst({
-            where: { tenantId, name },
+            where: {
+              tenantId,
+              OR: [
+                ...(upstreamId ? [{ upstreamId }] : []),
+                { name },
+              ],
+            },
             select: { id: true },
           });
-          if (existing) {
-            await this.prisma.area.update({
-              where: { id: existing.id },
-              data: {
-                upstreamId: upstreamId || undefined,
-                district: district || undefined,
-                thana: thana || undefined,
-              },
-            });
-            report.areas.updated += 1;
-          } else {
-            await this.prisma.area.create({
-              data: {
-                tenantId,
-                name,
-                upstreamId: upstreamId || null,
-                district: district || null,
-                thana: thana || null,
-              },
-            });
-            report.areas.created += 1;
-          }
+
+          const area = existing
+            ? await this.prisma.area.update({
+                where: { id: existing.id },
+                data: {
+                  name,
+                  upstreamId: upstreamId || undefined,
+                  district: district || undefined,
+                  thana: thana || undefined,
+                },
+              })
+            : await this.prisma.area.create({
+                data: {
+                  tenantId,
+                  name,
+                  upstreamId: upstreamId || null,
+                  district: district || null,
+                  thana: thana || null,
+                },
+              });
+
+          if (existing) report.areas.updated += 1;
+          else report.areas.created += 1;
+
+          // Point-in-time Network Overview row for this area.
+          await this.prisma.areaSnapshot.create({
+            data: {
+              tenantId,
+              areaId: area.id,
+              areaName: name,
+              upstreamAreaId: upstreamId || null,
+              total: Number(item.total_customers ?? 0) || 0,
+              active: Number(item.active ?? 0) || 0,
+              online: Number(item.online ?? 0) || 0,
+              offline: Number(item.offline ?? 0) || 0,
+              expired: Number(item.expired ?? 0) || 0,
+              inactive: Number(item.inactive ?? 0) || 0,
+            },
+          });
         }
       } catch (error) {
         const message = (error as Error).message;
@@ -1228,18 +1242,26 @@ export class UpstreamSyncService implements OnModuleInit {
 
     if (scope.clients) {
       try {
-        let page = 1;
-        let lastPage = 1;
+        const areaRows = await this.prisma.area.findMany({
+          where: { tenantId, upstreamId: { not: null } },
+          select: { id: true, upstreamId: true, name: true },
+        });
         let fetched = 0;
 
-        do {
-          const { rows: list, lastPage: lp } = extractList(
-            await client.getClients({ page, per_page: 100 }),
-          );
-          lastPage = lp;
-          fetched += list.length;
+        // Fetch the client list per area (the upstream /clients endpoint only
+        // returns area summaries, not individual clients).
+        for (const areaRow of areaRows) {
+          let page = 1;
+          let lastPage = 1;
 
-          for (const item of list) {
+          do {
+            const { rows: list, lastPage: lp } = extractList(
+              await client.getClientsByArea(areaRow.upstreamId as string, page, 100),
+            );
+            lastPage = lp;
+            fetched += list.length;
+
+            for (const item of list) {
             const upstreamId = str(item.id ?? item.uid ?? item.client_id);
             // Panel UUID is required by the recharge API (POST /clients/recharge/{uuid}).
             const upstreamUuid = str(item.uuid) || null;
@@ -1306,8 +1328,10 @@ export class UpstreamSyncService implements OnModuleInit {
                   ...(upstreamUuid ? { upstreamUuid } : {}),
                   ...(pppoe ? { pppoeUsername: pppoe } : {}),
                   ...(ipAddress ? { ipAddress } : {}),
-                  ...(area ? { areaId: area.id } : {}),
+                  areaId: area?.id ?? areaRow.id,
                   ...(mappedStatus ? { status: mappedStatus } : {}),
+                  isOnline: Boolean(item.is_online),
+                  ...(item.is_online ? { lastSeenAt: new Date() } : {}),
                 },
               });
 
@@ -1348,10 +1372,12 @@ export class UpstreamSyncService implements OnModuleInit {
                   upstreamUuid,
                   name,
                   mobile: mobile || '01---------',
-                  areaId: area?.id ?? null,
+                  areaId: area?.id ?? areaRow.id,
                   pppoeUsername: pppoe || null,
                   ipAddress: ipAddress || null,
                   status: mappedStatus ?? 'active',
+                  isOnline: Boolean(item.is_online),
+                  lastSeenAt: item.is_online ? new Date() : null,
                 },
                 select: { id: true },
               });
@@ -1421,10 +1447,11 @@ export class UpstreamSyncService implements OnModuleInit {
                 // Login history is optional; ignore per-client failures.
               }
             }
-          }
+            }
 
-          page += 1;
-        } while (page <= Math.min(lastPage, 100));
+            page += 1;
+          } while (page <= Math.min(lastPage, 100));
+        }
 
         report.clients.fetched = fetched;
       } catch (error) {

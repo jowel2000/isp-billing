@@ -24,6 +24,57 @@ export class CatalogService {
     });
   }
 
+  /**
+   * Latest upstream "Network Overview" snapshot per area + network totals.
+   * Snapshots are written by the upstream sync (one row per area per run).
+   */
+  async areaSummary(tenantId: string) {
+    const snapshots = await this.prisma.areaSnapshot.findMany({
+      where: { tenantId },
+      orderBy: { capturedAt: 'desc' },
+      take: 500,
+    });
+
+    const latest = new Map<string, (typeof snapshots)[number]>();
+    for (const row of snapshots) {
+      const key = row.areaId ?? `name:${row.areaName}`;
+      if (!latest.has(key)) latest.set(key, row);
+    }
+
+    const rows = [...latest.values()]
+      .map((row) => ({
+        areaId: row.areaId,
+        areaName: row.areaName,
+        upstreamAreaId: row.upstreamAreaId,
+        total: row.total,
+        active: row.active,
+        online: row.online,
+        offline: row.offline,
+        expired: row.expired,
+        inactive: row.inactive,
+        capturedAt: row.capturedAt,
+      }))
+      .sort((a, b) => a.areaName.localeCompare(b.areaName));
+
+    const totals = rows.reduce(
+      (acc, row) => ({
+        total: acc.total + row.total,
+        active: acc.active + row.active,
+        online: acc.online + row.online,
+        offline: acc.offline + row.offline,
+        expired: acc.expired + row.expired,
+        inactive: acc.inactive + row.inactive,
+      }),
+      { total: 0, active: 0, online: 0, offline: 0, expired: 0, inactive: 0 },
+    );
+
+    return {
+      rows,
+      totals,
+      capturedAt: rows.length ? rows[0].capturedAt : null,
+    };
+  }
+
   async createArea(actor: AuthUser, dto: CreateAreaDto) {
     const area = await this.prisma.area.create({
       data: { tenantId: actor.tenantId, ...dto },

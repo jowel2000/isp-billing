@@ -229,6 +229,7 @@ export function getClients(params: {
   limit?: number;
   status?: string;
   areaId?: string;
+  online?: string;
   search?: string;
 } = {}) {
   const query = new URLSearchParams();
@@ -265,6 +266,36 @@ export function revealClient(id: string, field: 'pppoe' | 'nid') {
 
 export function getAreas() {
   return liveFetch<ApiArea[]>('/areas');
+}
+
+export interface ApiAreaSummaryRow {
+  areaId: string | null;
+  areaName: string;
+  upstreamAreaId: string | null;
+  total: number;
+  active: number;
+  online: number;
+  offline: number;
+  expired: number;
+  inactive: number;
+  capturedAt: string;
+}
+
+export interface ApiAreaSummary {
+  rows: ApiAreaSummaryRow[];
+  totals: {
+    total: number;
+    active: number;
+    online: number;
+    offline: number;
+    expired: number;
+    inactive: number;
+  };
+  capturedAt: string | null;
+}
+
+export function getAreaSummary() {
+  return liveFetch<ApiAreaSummary>('/areas/summary');
 }
 
 export function getPackages() {

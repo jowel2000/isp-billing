@@ -23,6 +23,13 @@ export class AreasController {
     return this.catalog.listAreas(user.tenantId);
   }
 
+  /** Latest upstream Network Overview snapshots + totals. */
+  @Get('summary')
+  @RequirePermissions('areas.view')
+  summary(@CurrentUser() user: AuthUser) {
+    return this.catalog.areaSummary(user.tenantId);
+  }
+
   @Post()
   @RequirePermissions('areas.edit')
   create(@CurrentUser() user: AuthUser, @Body() dto: CreateAreaDto) {

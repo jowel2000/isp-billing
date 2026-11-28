@@ -23,6 +23,11 @@ export class ListClientsDto {
   @IsString()
   areaId?: string;
 
+  /** 'true' | 'false' — filter by last known upstream online state. */
+  @IsOptional()
+  @IsIn(['true', 'false'])
+  online?: string;
+
   @IsOptional()
   @IsString()
   packageId?: string;

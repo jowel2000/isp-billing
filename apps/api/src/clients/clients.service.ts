@@ -32,6 +32,11 @@ export class ClientsService {
       tenantId: actor.tenantId,
       ...(query.status ? { status: query.status } : {}),
       ...(query.areaId ? { areaId: query.areaId } : {}),
+      ...(query.online === 'true'
+        ? { isOnline: true }
+        : query.online === 'false'
+          ? { isOnline: false }
+          : {}),
       ...(query.packageId
         ? { subscriptions: { some: { packageId: query.packageId, status: 'active' } } }
         : {}),

@@ -5,12 +5,13 @@ import { useCallback, useEffect, useState } from 'react';
 import { ClientFormModal } from '@/components/client-form-modal';
 import { Icon } from '@/components/icon';
 import { useLiveAuth } from '@/lib/live-auth';
-import type { ApiArea, ApiClient, ApiPackage } from '@/lib/live-api';
+import type { ApiArea, ApiAreaSummary, ApiClient, ApiPackage } from '@/lib/live-api';
 import {
   displayStatus,
   formatDate,
   formatPaisa,
   getAreas,
+  getAreaSummary,
   getClients,
   getCollectionReport,
   getDueReport,
@@ -61,9 +62,11 @@ export default function LiveClientsPage() {
   const [page, setPage] = useState(1);
   const [status, setStatus] = useState('');
   const [areaId, setAreaId] = useState('');
+  const [online, setOnline] = useState('');
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [areas, setAreas] = useState<ApiArea[]>([]);
+  const [areaSummary, setAreaSummary] = useState<ApiAreaSummary | null>(null);
   const [packages, setPackages] = useState<ApiPackage[]>([]);
   const [summary, setSummary] = useState<Summary>({
     total: 0,
@@ -100,11 +103,14 @@ export default function LiveClientsPage() {
   }, [search]);
 
   useEffect(() => {
-    Promise.allSettled([getAreas(), getPackages()]).then(([areaResult, packageResult]) => {
-      if (areaResult.status === 'fulfilled') setAreas(areaResult.value);
-      if (packageResult.status === 'fulfilled') setPackages(packageResult.value);
-    });
-  }, []);
+    Promise.allSettled([getAreas(), getPackages(), getAreaSummary()]).then(
+      ([areaResult, packageResult, summaryResult]) => {
+        if (areaResult.status === 'fulfilled') setAreas(areaResult.value);
+        if (packageResult.status === 'fulfilled') setPackages(packageResult.value);
+        if (summaryResult.status === 'fulfilled') setAreaSummary(summaryResult.value);
+      },
+    );
+  }, [reloadKey]);
 
   useEffect(() => {
     if (!user) return;
@@ -125,6 +131,7 @@ export default function LiveClientsPage() {
         limit: LIMIT,
         status: status || undefined,
         areaId: areaId || undefined,
+        online: online || undefined,
         search: debouncedSearch || undefined,
       });
       setClients(result.data);
@@ -136,7 +143,7 @@ export default function LiveClientsPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, status, areaId, debouncedSearch, reloadKey]);
+  }, [page, status, areaId, online, debouncedSearch, reloadKey]);
 
   useEffect(() => {
     loadClients();
@@ -305,6 +312,112 @@ export default function LiveClientsPage() {
           <p className="demo-stat-hint">Verified payments</p>
         </article>
       </section>
+
+      <article className="demo-card" style={{ marginBottom: 16 }}>
+        <div className="demo-card-head">
+          <div>
+            <h3 style={{ margin: 0 }}>Network Overview</h3>
+            <p className="demo-cell-sub" style={{ margin: 0 }}>
+              Upstream থেকে সর্বশেষ সিঙ্ক — Online Status প্রায় ২ মিনিটে একবার আপডেট হয়
+              {areaSummary?.capturedAt ? ` · সর্বশেষ: ${formatDate(areaSummary.capturedAt)}` : ''}
+            </p>
+          </div>
+        </div>
+        <div className="demo-table-wrap">
+          <table className="demo-table">
+            <thead>
+              <tr>
+                <th>AREA NAME</th>
+                <th>TOTAL</th>
+                <th>ACTIVE</th>
+                <th>ONLINE</th>
+                <th>OFFLINE</th>
+                <th>EXPIRED</th>
+                <th>INACTIVE</th>
+              </tr>
+            </thead>
+            <tbody>
+              {!areaSummary || areaSummary.rows.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="live-table-muted">
+                    এখনো কোনো Network Overview ডেটা নেই — Refresh চাপুন
+                  </td>
+                </tr>
+              ) : (
+                <>
+                  {areaSummary.rows.map((row) => {
+                    const pickArea = () => {
+                      if (row.areaId) setAreaId(row.areaId);
+                      setPage(1);
+                    };
+                    return (
+                      <tr key={`${row.areaId ?? row.areaName}`}>
+                        <td
+                          className="demo-cell-main"
+                          style={{ cursor: 'pointer' }}
+                          onClick={() => {
+                            pickArea();
+                            setStatus('');
+                            setOnline('');
+                          }}
+                        >
+                          {row.areaName}
+                        </td>
+                        <td style={{ cursor: 'pointer' }} onClick={() => { pickArea(); setStatus(''); setOnline(''); }}>
+                          {row.total}
+                        </td>
+                        <td style={{ cursor: 'pointer' }} onClick={() => { pickArea(); setStatus('active'); setOnline(''); }}>
+                          {row.active}
+                        </td>
+                        <td style={{ cursor: 'pointer' }} onClick={() => { pickArea(); setStatus(''); setOnline('true'); }}>
+                          {row.online}
+                        </td>
+                        <td style={{ cursor: 'pointer' }} onClick={() => { pickArea(); setStatus(''); setOnline('false'); }}>
+                          {row.offline}
+                        </td>
+                        <td style={{ cursor: 'pointer' }} onClick={() => { pickArea(); setStatus('expired'); setOnline(''); }}>
+                          {row.expired}
+                        </td>
+                        <td style={{ cursor: 'pointer' }} onClick={() => { pickArea(); setStatus('inactive'); setOnline(''); }}>
+                          {row.inactive}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  <tr style={{ fontWeight: 700, borderTop: '2px solid rgba(0,0,0,0.08)' }}>
+                    <td>Network Total</td>
+                    <td>{areaSummary.totals.total}</td>
+                    <td>{areaSummary.totals.active}</td>
+                    <td>{areaSummary.totals.online}</td>
+                    <td>{areaSummary.totals.offline}</td>
+                    <td>{areaSummary.totals.expired}</td>
+                    <td>{areaSummary.totals.inactive}</td>
+                  </tr>
+                </>
+              )}
+            </tbody>
+          </table>
+        </div>
+        {online || status ? (
+          <div className="demo-toolbar" style={{ marginTop: 8 }}>
+            <span className="demo-cell-sub">
+              ফিল্টার: {online === 'true' ? 'ONLINE' : online === 'false' ? 'OFFLINE' : status.toUpperCase() || 'ALL'}
+            </span>
+            <button
+              className="demo-btn ghost"
+              type="button"
+              onClick={() => {
+                setOnline('');
+                setStatus('');
+                setAreaId('');
+                setPage(1);
+              }}
+            >
+              <Icon name="x" size={14} /> ফিল্টার মুছুন
+            </button>
+          </div>
+        ) : null}
+      </article>
 
       <article className="demo-card">
         <div className="demo-card-head">

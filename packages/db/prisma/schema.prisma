@@ -23,6 +23,7 @@ model Tenant {
   users               User[]
   roles               Role[]
   areas               Area[]
+  areaSnapshots       AreaSnapshot[]
   packages            Package[]
   clients             Client[]
   invoices            Invoice[]
@@ -141,9 +142,37 @@ model Area {
 
   clients    Client[]
   userScopes UserAreaScope[]
+  snapshots  AreaSnapshot[]
 
   @@unique([tenantId, name])
   @@index([tenantId, upstreamId])
+}
+
+/**
+ * Point-in-time copy of the upstream "Network Overview" row for an area.
+ * Kept as history so the UI can show the latest counts and their age.
+ */
+model AreaSnapshot {
+  id       String @id @default(cuid())
+  tenantId String
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  areaId   String?
+  area     Area?   @relation(fields: [areaId], references: [id], onDelete: SetNull)
+  areaName String
+  upstreamAreaId String?
+
+  total    Int @default(0)
+  active   Int @default(0)
+  online   Int @default(0)
+  offline  Int @default(0)
+  expired  Int @default(0)
+  inactive Int @default(0)
+
+  capturedAt DateTime @default(now())
+
+  @@index([tenantId, capturedAt])
+  @@index([tenantId, areaId, capturedAt])
 }
 
 model UserAreaScope {
@@ -204,6 +233,9 @@ model Client {
   status       String  @default("active")
   billingType  String  @default("prepaid")
   activatedAt  DateTime?
+  /** Last known upstream online state (updated on each sync). */
+  isOnline     Boolean @default(false)
+  lastSeenAt   DateTime?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

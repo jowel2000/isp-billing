@@ -159,8 +159,36 @@ export class TriangleClient {
     return this.get('/api/v1/dashboard');
   }
 
+  /**
+   * GET /api/v1/clients — upstream "Network Overview" rows.
+   * payload.data[] = { area_id, area_name, total_customers, active, online,
+   *                    offline, expired, inactive }
+   * payload.total = { customer, active, online, offline, expired, inactive }
+   */
+  async getAreaSummary(): Promise<unknown> {
+    return this.get('/api/v1/clients');
+  }
+
+  /** Backwards-compatible alias used by older sync code. */
   async getClients(query: Record<string, string | number> = {}): Promise<unknown> {
     return this.get('/api/v1/clients', query);
+  }
+
+  /**
+   * GET /api/v1/clients/area/{areaId}?type=all&page=&per_page=
+   * Paginated client rows for one area (includes is_online, client_status…).
+   */
+  async getClientsByArea(
+    areaId: string | number,
+    page = 1,
+    perPage = 100,
+    type = 'all',
+  ): Promise<unknown> {
+    return this.get(`/api/v1/clients/area/${encodeURIComponent(String(areaId))}`, {
+      type,
+      page,
+      per_page: perPage,
+    });
   }
 
   async getPackages(): Promise<unknown> {
