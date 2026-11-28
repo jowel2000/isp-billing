@@ -2,7 +2,7 @@ import 'reflect-metadata';
 import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import cookieParser from 'cookie-parser';
-import { json, urlencoded } from 'express';
+import { json, text, urlencoded } from 'express';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
 
@@ -21,6 +21,9 @@ async function bootstrap() {
   // Logo uploads are sent as base64 data URLs; 5 MB covers the 1 MB UI limit.
   app.use(json({ limit: '5mb' }));
   app.use(urlencoded({ extended: true, limit: '5mb' }));
+  // Raw SMS text from Android forwarders (MacroDroid cannot safely embed
+  // multi-line SMS bodies inside JSON without escaping).
+  app.use(text({ type: 'text/plain', limit: '1mb' }));
 
   app.setGlobalPrefix('api/v1');
   app.use(helmet());

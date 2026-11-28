@@ -64,6 +64,25 @@ export class WebhooksController {
     }
   }
 
+  /**
+   * Plain-text variant for Android SMS forwarders (MacroDroid etc.) that cannot
+   * embed multi-line SMS bodies inside JSON without breaking it.
+   *
+   *   POST /api/v1/webhooks/sms/text?sender=017...
+   *   Header: x-sms-secret
+   *   Body (text/plain): the raw SMS text
+   */
+  @Post('sms/text')
+  async inboundText(
+    @Headers('x-sms-secret') secret: string | undefined,
+    @Query('sender') sender: string | undefined,
+    @Body() body: unknown,
+    @Req() request: Request,
+  ) {
+    const message = typeof body === 'string' ? body : String(body ?? '');
+    return this.inbound(secret, { sender, message }, request);
+  }
+
   @UseGuards(JwtAuthGuard, PermissionsGuard)
   @Get('sms')
   @RequirePermissions('payments.reconcile')
