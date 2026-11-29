@@ -108,7 +108,11 @@ export class PaymentsService {
     }
   }
 
-  async verify(actor: AuthUser, id: string) {
+  async verify(
+    actor: AuthUser,
+    id: string,
+    options: { forceQueue?: boolean } = {},
+  ) {
     const payment = await this.prisma.payment.findFirst({
       where: { id, tenantId: actor.tenantId },
       include: {
@@ -127,18 +131,60 @@ export class PaymentsService {
       },
     });
     if (!payment) throw new NotFoundException('Payment not found');
+
+    // Idempotent retry: a webhook/UI retry must not double-post the ledger.
+    if (payment.status === 'verified') {
+      const existingJob = await this.prisma.rechargeJob.findUnique({
+        where: { idempotencyKey: `recharge:${payment.id}` },
+      });
+      return {
+        payment,
+        invoice: null,
+        rechargeJob: existingJob,
+        idempotent: true,
+      };
+    }
+
     if (!['pending', 'unmatched'].includes(payment.status)) {
       throw new BadRequestException(`Payment is already ${payment.status}`);
     }
 
     const verifiedAt = new Date();
-    const updated = await this.prisma.payment.update({
-      where: { id },
+    // Atomic compare-and-set: only one concurrent verifier wins.
+    const claimed = await this.prisma.payment.updateMany({
+      where: {
+        id,
+        tenantId: actor.tenantId,
+        status: { in: ['pending', 'unmatched'] },
+      },
       data: {
         status: 'verified',
         verifiedBy: actor.id,
         verifiedAt,
       },
+    });
+
+    if (claimed.count === 0) {
+      const current = await this.prisma.payment.findFirst({
+        where: { id, tenantId: actor.tenantId },
+      });
+      if (!current) throw new NotFoundException('Payment not found');
+      if (current.status === 'verified') {
+        const existingJob = await this.prisma.rechargeJob.findUnique({
+          where: { idempotencyKey: `recharge:${current.id}` },
+        });
+        return {
+          payment: current,
+          invoice: null,
+          rechargeJob: existingJob,
+          idempotent: true,
+        };
+      }
+      throw new BadRequestException(`Payment is already ${current.status}`);
+    }
+
+    const updated = await this.prisma.payment.findUniqueOrThrow({
+      where: { id },
     });
 
     let invoice: any = null;
@@ -177,7 +223,12 @@ export class PaymentsService {
     let rechargeJob: any = null;
     const autoRecharge = await this.isAutoRechargeEnabled(actor.tenantId);
     if (days) {
-      const shouldAuto = autoRecharge && payment.client.billingProfile?.autoRecharge;
+      // Explicit SMS reference / manual match queues the job itself; the
+      // SMS-specific kill switch is checked by the webhook before setting
+      // forceQueue. Other payments still follow the global + client flags.
+      const shouldAuto =
+        Boolean(options.forceQueue) ||
+        (autoRecharge && Boolean(payment.client.billingProfile?.autoRecharge));
       rechargeJob = await this.prisma.rechargeJob.upsert({
         where: { idempotencyKey: `recharge:${payment.id}` },
         update: {},
@@ -194,6 +245,20 @@ export class PaymentsService {
           idempotencyKey: `recharge:${payment.id}`,
         },
       });
+
+      // A reference-matched or manually matched SMS is an explicit intent to
+      // recharge. Promote a previously parked job once the global auto-recharge
+      // switch is on.
+      if (
+        rechargeJob &&
+        options.forceQueue &&
+        rechargeJob.status === 'needs_manual'
+      ) {
+        rechargeJob = await this.prisma.rechargeJob.update({
+          where: { id: rechargeJob.id },
+          data: { status: 'queued' },
+        });
+      }
     }
 
     await this.audit(actor, 'payment.verify', id, {
@@ -503,6 +568,13 @@ export class PaymentsService {
   }
 
   private async findPortalClient(actor: AuthUser) {
+    if (actor.clientId) {
+      return this.prisma.client.findFirst({
+        where: { id: actor.clientId, tenantId: actor.tenantId },
+        include: { area: true, billingProfile: true },
+      });
+    }
+
     return this.prisma.client.findFirst({
       where: { tenantId: actor.tenantId, mobile: actor.mobile },
       include: { area: true, billingProfile: true },
@@ -692,6 +764,11 @@ export class PaymentsService {
     refId: string,
     clientId?: string | null,
   ) {
+    const alreadyPosted = await this.prisma.ledgerEntry.count({
+      where: { tenantId, transactionId, refType, refId },
+    });
+    if (alreadyPosted > 0) return;
+
     const debit = await this.ensureAccount(tenantId, debitCode);
     const credit = await this.ensureAccount(tenantId, creditCode);
 

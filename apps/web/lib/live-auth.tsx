@@ -17,6 +17,7 @@ import {
   logout as apiLogout,
   refreshSession,
 } from './api';
+import { clearImpersonation } from './impersonation';
 
 interface LiveAuthState {
   user: AuthUser | null;
@@ -86,6 +87,7 @@ export function LiveAuthProvider({ children }: { children: React.ReactNode }) {
   }, [user, pathname, router]);
 
   const logout = useCallback(async () => {
+    clearImpersonation();
     await apiLogout();
     setUser(null);
     router.replace('/login');

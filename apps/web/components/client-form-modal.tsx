@@ -230,7 +230,7 @@ export function ClientFormModal({
               <label htmlFor="pppoePass">PPPoE Password</label>
               <input
                 id="pppoePass"
-                type="password"
+                type="text"
                 value={form.pppoePassword}
                 onChange={(event) => update('pppoePassword', event.target.value)}
                 placeholder={mode === 'edit' ? 'পরিবর্তন না করলে খালি' : 'পাসওয়ার্ড'}

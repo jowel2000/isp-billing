@@ -17,6 +17,7 @@ import type {
 import {
   displayStatus,
   formatDate,
+  formatDateTime,
   formatPaisa,
   getClients,
   getCollectionReport,
@@ -25,9 +26,12 @@ import {
   getPackages,
   getPayments,
   getProfitReport,
+  getUpstreamBalance,
+  refreshUpstreamBalance,
   statusTone,
   syncUpstream,
   verifyPayment,
+  type UpstreamBalanceState,
 } from '@/lib/live-api';
 
 interface DashboardData {
@@ -46,6 +50,7 @@ interface DashboardData {
   pending: ApiPayment[];
   packages: ApiPackage[];
   profit: ProfitReport | null;
+  balance: UpstreamBalanceState | null;
 }
 
 const STATUS_COLORS: Record<string, string> = {
@@ -62,9 +67,11 @@ export default function LiveDashboardPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [verifying, setVerifying] = useState<string | null>(null);
+  const [balanceRefreshing, setBalanceRefreshing] = useState(false);
   const [toast, setToast] = useState<{ message: string; error?: boolean } | null>(null);
 
   const showToast = (message: string, isError = false) => setToast({ message, error: isError });
+  const canSeeBalance = user?.role === 'super_admin' || user?.role === 'admin';
 
   useEffect(() => {
     if (!toast) return;
@@ -93,7 +100,12 @@ export default function LiveDashboardPage() {
     ];
     if (includeProfit) requests.push(getProfitReport());
 
-    const results = await Promise.allSettled(requests);
+    const [results, balance] = await Promise.all([
+      Promise.allSettled(requests),
+      canSeeBalance
+        ? getUpstreamBalance().catch(() => null)
+        : Promise.resolve(null),
+    ]);
     const value = (index: number, fallback: any) => {
       const result = results[index];
       return result && result.status === 'fulfilled' ? result.value : fallback;
@@ -120,10 +132,11 @@ export default function LiveDashboardPage() {
       pending: value(9, { data: [] }).data ?? [],
       packages: value(10, []),
       profit: includeProfit ? value(11, null) : null,
+      balance,
     });
 
     setLoading(false);
-  }, [user]);
+  }, [user, canSeeBalance]);
 
   useEffect(() => {
     load();
@@ -192,6 +205,28 @@ export default function LiveDashboardPage() {
       tone: 'blue',
     },
   ];
+
+  async function onRefreshBalance() {
+    if (balanceRefreshing) return;
+    setBalanceRefreshing(true);
+    try {
+      const next = await refreshUpstreamBalance();
+      setData((current) => (current ? { ...current, balance: next } : current));
+      showToast(
+        next.status === 'ok'
+          ? 'Upstream wallet balance আপডেট হয়েছে।'
+          : next.message || 'Balance refresh করা যায়নি',
+        next.status !== 'ok',
+      );
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Balance refresh ব্যর্থ',
+        true,
+      );
+    } finally {
+      setBalanceRefreshing(false);
+    }
+  }
 
   async function onVerify(paymentId: string) {
     setVerifying(paymentId);
@@ -308,6 +343,63 @@ export default function LiveDashboardPage() {
               </article>
             ))}
           </section>
+
+          {canSeeBalance ? (
+            <article className="demo-card upstream-balance-card">
+              <div className="demo-card-head">
+                <div>
+                  <h3>Upstream Wallet Balance</h3>
+                  <p>রিচার্জ/পেমেন্টের জন্য প্যানেলের available balance</p>
+                </div>
+                <div className="demo-actions">
+                  <span
+                    className={`demo-badge ${
+                      data.balance?.status === 'ok'
+                        ? 'green'
+                        : data.balance?.status === 'cached'
+                          ? 'blue'
+                          : data.balance?.status === 'error' ||
+                              data.balance?.status === 'session_expired'
+                            ? 'red'
+                            : 'amber'
+                    }`}
+                  >
+                    {data.balance?.status ?? 'not synced'}
+                  </span>
+                  <button
+                    className="demo-btn ghost sm"
+                    type="button"
+                    onClick={onRefreshBalance}
+                    disabled={balanceRefreshing}
+                  >
+                    <Icon name="trend-up" size={14} />
+                    {balanceRefreshing ? 'Syncing…' : 'Refresh'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="upstream-balance-body">
+                <div>
+                  <p className="upstream-balance-value">
+                    {data.balance?.amountPaisa != null
+                      ? formatPaisa(data.balance.amountPaisa)
+                      : '—'}
+                  </p>
+                  <p className="demo-cell-sub" style={{ margin: 0 }}>
+                    Last Synced: {formatDateTime(data.balance?.capturedAt)}
+                    {data.balance?.balanceKey
+                      ? ` · ${data.balance.balanceKey}`
+                      : ''}
+                  </p>
+                </div>
+                {data.balance?.message ? (
+                  <div className="live-error" style={{ margin: 0 }}>
+                    {data.balance.message}
+                  </div>
+                ) : null}
+              </div>
+            </article>
+          ) : null}
 
           <section className="demo-grid-2">
             <article className="demo-card">

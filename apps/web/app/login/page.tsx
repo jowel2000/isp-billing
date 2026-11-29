@@ -17,6 +17,7 @@ import {
 } from '@/lib/api';
 import { useBranding } from '@/lib/branding';
 import { useI18n } from '@/lib/i18n';
+import { clearImpersonation } from '@/lib/impersonation';
 
 const REMEMBER_KEY = 'isp_remember_login_id';
 
@@ -72,6 +73,7 @@ export default function LoginPage() {
 
     try {
       const result = await login(loginId, password);
+      clearImpersonation();
       storeTokens(result.accessToken, result.refreshToken);
       if (remember) {
         localStorage.setItem(REMEMBER_KEY, loginId);

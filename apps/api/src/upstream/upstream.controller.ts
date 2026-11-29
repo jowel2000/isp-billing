@@ -6,6 +6,7 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import type { AuthUser } from '../auth/types/auth-user';
+import { UpstreamBalanceService } from './upstream-balance.service';
 import { UpstreamService } from './upstream.service';
 import { UpstreamSyncService } from './upstream-sync.service';
 
@@ -15,12 +16,29 @@ export class UpstreamController {
   constructor(
     private readonly upstreamService: UpstreamService,
     private readonly syncService: UpstreamSyncService,
+    private readonly balanceService: UpstreamBalanceService,
   ) {}
 
   @Get('status')
   @RequirePermissions('upstream.manage')
   status(@CurrentUser() user: AuthUser) {
     return this.upstreamService.status(user.tenantId);
+  }
+
+  /** Cached upstream wallet balance — Super Admin and Admin only. */
+  @Get('balance')
+  @UseGuards(RolesGuard)
+  @RequireRoles('super_admin', 'admin')
+  balance(@CurrentUser() user: AuthUser) {
+    return this.balanceService.getCached(user.tenantId);
+  }
+
+  /** Manually re-read the upstream dashboard balance (no OTP login). */
+  @Post('balance/refresh')
+  @UseGuards(RolesGuard)
+  @RequireRoles('super_admin', 'admin')
+  refreshBalance(@CurrentUser() user: AuthUser) {
+    return this.balanceService.refresh(user);
   }
 
   @Post('diagnose')

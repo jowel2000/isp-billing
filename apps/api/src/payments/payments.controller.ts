@@ -60,7 +60,9 @@ export class PaymentsController {
   @Post(':id/verify')
   @RequirePermissions('payments.verify')
   verify(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    return this.paymentsService.verify(user, id);
+    // An admin/operator clicking Verify is explicit intent: queue the
+    // recharge instead of parking it in needs_manual (which had no UI path).
+    return this.paymentsService.verify(user, id, { forceQueue: true });
   }
 
   @Post(':id/reject')

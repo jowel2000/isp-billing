@@ -4,6 +4,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import { Icon } from '@/components/icon';
 import { useI18n } from '@/lib/i18n';
 import { useLiveAuth } from '@/lib/live-auth';
+import { beginImpersonation } from '@/lib/impersonation';
 import type { ManagedRole, ManagedUser, PermissionOption } from '@/lib/live-api';
 import {
   createManagedUser,
@@ -12,6 +13,7 @@ import {
   getPermissions,
   getRoles,
   getUsers,
+  impersonateUser,
   resetUserPassword,
   restoreUser,
   saveUserPermissions,
@@ -87,6 +89,7 @@ export default function LiveUsersPage() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [passwordError, setPasswordError] = useState('');
   const [passwordSaving, setPasswordSaving] = useState(false);
+  const [impersonating, setImpersonating] = useState<string | null>(null);
   const [toast, setToast] = useState<{ message: string; error?: boolean } | null>(null);
 
   useEffect(() => {
@@ -288,6 +291,22 @@ export default function LiveUsersPage() {
       setPasswordError(err instanceof Error ? err.message : 'পাসওয়ার্ড রিসেট হয়নি');
     } finally {
       setPasswordSaving(false);
+    }
+  }
+
+  async function onLoginAsUser(target: ManagedUser) {
+    if (impersonating) return;
+    setImpersonating(target.id);
+    try {
+      const result = await impersonateUser(target.id);
+      beginImpersonation(result);
+    } catch (err) {
+      setToast({
+        message:
+          err instanceof Error ? err.message : 'এই ইউজার হিসেবে লগইন করা যায়নি',
+        error: true,
+      });
+      setImpersonating(null);
     }
   }
 
@@ -497,6 +516,8 @@ export default function LiveUsersPage() {
                 {filteredUsers.map((managedUser) => {
                   const manageable = canManage(managedUser);
                   const isSelf = managedUser.id === actor?.id;
+                  const loginable =
+                    manageable && ['admin', 'staff'].includes(managedUser.role.name);
                   return (
                     <tr key={managedUser.id}>
                       <td>
@@ -573,8 +594,20 @@ export default function LiveUsersPage() {
                                   setPasswordError('');
                                 }}
                               >
-                                Password
+                                Reset Password
                               </button>
+                              {loginable ? (
+                                <button
+                                  className="demo-btn sm"
+                                  type="button"
+                                  disabled={impersonating === managedUser.id}
+                                  onClick={() => void onLoginAsUser(managedUser)}
+                                  title={`${managedUser.name} হিসেবে লগইন করুন`}
+                                >
+                                  <Icon name="logout" size={13} />
+                                  {impersonating === managedUser.id ? '…' : 'Login'}
+                                </button>
+                              ) : null}
                               <button
                                 className={`demo-btn sm ${
                                   managedUser.status === 'active' ? 'danger' : ''
@@ -679,7 +712,7 @@ export default function LiveUsersPage() {
                   <label htmlFor="user-password">পাসওয়ার্ড *</label>
                   <input
                     id="user-password"
-                    type="password"
+                    type="text"
                     value={addForm.password}
                     onChange={(event) =>
                       setAddForm((current) => ({ ...current, password: event.target.value }))
@@ -893,7 +926,8 @@ export default function LiveUsersPage() {
                 <label htmlFor="reset-pass">নতুন পাসওয়ার্ড *</label>
                 <input
                   id="reset-pass"
-                  type="password"
+                  type="text"
+                  autoComplete="new-password"
                   value={newPassword}
                   onChange={(event) => setNewPassword(event.target.value)}
                   minLength={8}
@@ -903,7 +937,7 @@ export default function LiveUsersPage() {
                 <label htmlFor="reset-pass2">আবার লিখুন *</label>
                 <input
                   id="reset-pass2"
-                  type="password"
+                  type="text"
                   value={confirmPassword}
                   onChange={(event) => setConfirmPassword(event.target.value)}
                   minLength={8}

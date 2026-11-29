@@ -9,6 +9,7 @@ import { Prisma } from '@isp/db';
 import { decryptString, encryptString } from '../common/crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AuthUser } from '../auth/types/auth-user';
+import { ClientAccountService } from './client-account.service';
 import { CreateClientDto } from './dto/create-client.dto';
 import { ListClientsDto } from './dto/list-clients.dto';
 import { UpdateClientDto } from './dto/update-client.dto';
@@ -22,36 +23,15 @@ const ACTIVE_SUBSCRIPTION = {
 
 @Injectable()
 export class ClientsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly clientAccounts: ClientAccountService,
+  ) {}
 
   async list(actor: AuthUser, query: ListClientsDto) {
     const page = query.page ?? 1;
     const limit = query.limit ?? 20;
-
-    const where: Prisma.ClientWhereInput = {
-      tenantId: actor.tenantId,
-      ...(query.status ? { status: query.status } : {}),
-      ...(query.areaId ? { areaId: query.areaId } : {}),
-      ...(query.online === 'true'
-        ? { isOnline: true }
-        : query.online === 'false'
-          ? { isOnline: false }
-          : {}),
-      ...(query.packageId
-        ? { subscriptions: { some: { packageId: query.packageId, status: 'active' } } }
-        : {}),
-      ...(query.search
-        ? {
-            OR: [
-              { name: { contains: query.search } },
-              { mobile: { contains: query.search } },
-              { publicId: { contains: query.search } },
-              { paymentCode: { contains: query.search } },
-              { pppoeUsername: { contains: query.search } },
-            ],
-          }
-        : {}),
-    };
+    const where = this.buildWhere(actor.tenantId, query);
 
     const [rows, total] = await this.prisma.$transaction([
       this.prisma.client.findMany({
@@ -80,6 +60,138 @@ export class ClientsService {
       limit,
       totalPages: Math.ceil(total / limit),
     };
+  }
+
+  /**
+   * Exact counts for the status tabs, scoped by area (or all areas).
+   * Expired includes active-status clients whose active subscription date is
+   * in the past, which is what the UI tab intends.
+   */
+  async stats(actor: AuthUser, areaId?: string) {
+    const base: Prisma.ClientWhereInput = {
+      tenantId: actor.tenantId,
+      status: { not: 'removed' },
+      ...(areaId ? { areaId } : {}),
+    };
+
+    const withStatus = (status: string): Prisma.ClientWhereInput => ({
+      AND: [base, this.statusFilter(status) as Prisma.ClientWhereInput],
+    });
+
+    const [total, active, expired, inactive, free] = await this.prisma.$transaction([
+      this.prisma.client.count({ where: base }),
+      this.prisma.client.count({ where: withStatus('active') }),
+      this.prisma.client.count({ where: withStatus('expired') }),
+      this.prisma.client.count({ where: withStatus('inactive') }),
+      this.prisma.client.count({ where: withStatus('free') }),
+    ]);
+
+    return { total, active, expired, inactive, free };
+  }
+
+  /** Per-client payment + recharge history for the modal. */
+  async rechargeHistory(actor: AuthUser, id: string) {
+    const client = await this.prisma.client.findFirst({
+      where: { id, tenantId: actor.tenantId },
+      select: {
+        id: true,
+        name: true,
+        publicId: true,
+        paymentCode: true,
+        mobile: true,
+        status: true,
+      },
+    });
+    if (!client) throw new NotFoundException('Client not found');
+
+    const [payments, recharges] = await this.prisma.$transaction([
+      this.prisma.payment.findMany({
+        where: { tenantId: actor.tenantId, clientId: id },
+        orderBy: { createdAt: 'desc' },
+        take: 200,
+        select: {
+          id: true,
+          amount: true,
+          trxId: true,
+          senderNumber: true,
+          method: true,
+          provider: true,
+          accountType: true,
+          channel: true,
+          status: true,
+          referenceCode: true,
+          paidAt: true,
+          createdAt: true,
+        },
+      }),
+      this.prisma.rechargeJob.findMany({
+        where: { tenantId: actor.tenantId, clientId: id },
+        orderBy: { createdAt: 'desc' },
+        take: 200,
+        select: {
+          id: true,
+          amount: true,
+          durationDays: true,
+          status: true,
+          attempts: true,
+          upstreamRef: true,
+          lastError: true,
+          createdAt: true,
+        },
+      }),
+    ]);
+
+    const paymentIds = payments.map((payment) => payment.id);
+    const smsRows =
+      paymentIds.length > 0
+        ? await this.prisma.smsInbound.findMany({
+            where: {
+              tenantId: actor.tenantId,
+              paymentId: { in: paymentIds },
+            },
+            select: {
+              id: true,
+              paymentId: true,
+              status: true,
+              sender: true,
+              trxId: true,
+              referenceCode: true,
+              createdAt: true,
+            },
+          })
+        : [];
+
+    const smsByPayment = new Map(smsRows.map((row) => [row.paymentId, row]));
+
+    return {
+      client,
+      payments: payments.map((payment) => ({
+        ...payment,
+        smsVerification: smsByPayment.get(payment.id) ?? null,
+      })),
+      recharges,
+    };
+  }
+
+  async resetPassword(actor: AuthUser, id: string, password: string) {
+    const client = await this.prisma.client.findFirst({
+      where: { id, tenantId: actor.tenantId, status: { not: 'removed' } },
+      select: {
+        id: true,
+        name: true,
+        mobile: true,
+        publicId: true,
+        paymentCode: true,
+      },
+    });
+    if (!client) throw new NotFoundException('Client not found');
+
+    return this.clientAccounts.resetPassword(
+      actor.tenantId,
+      client,
+      password,
+      actor,
+    );
   }
 
   async get(actor: AuthUser, id: string) {
@@ -288,13 +400,136 @@ export class ClientsService {
     });
   }
 
+  private buildWhere(tenantId: string, query: ListClientsDto): Prisma.ClientWhereInput {
+    const and: Prisma.ClientWhereInput[] = [
+      { tenantId, status: { not: 'removed' } },
+    ];
+
+    const statusWhere = this.statusFilter(query.status);
+    if (statusWhere) and.push(statusWhere);
+    if (query.areaId) and.push({ areaId: query.areaId });
+    if (query.online === 'true') and.push({ isOnline: true });
+    else if (query.online === 'false') and.push({ isOnline: false });
+
+    if (query.packageId) {
+      and.push({
+        subscriptions: { some: { packageId: query.packageId, status: 'active' } },
+      });
+    }
+
+    if (query.search) {
+      and.push({
+        OR: [
+          { name: { contains: query.search } },
+          { mobile: { contains: query.search } },
+          { publicId: { contains: query.search } },
+          { paymentCode: { contains: query.search } },
+          { pppoeUsername: { contains: query.search } },
+        ],
+      });
+    }
+
+    return { AND: and };
+  }
+
+  /**
+   * Status filter used by both the list and the tab counters.
+   *
+   * Important: "expired" is not only the stored status. Upstream sync may
+   * keep a client at status=active while its active subscription date has
+   * already passed, so the date is checked as well. "active" excludes those
+   * date-expired clients, making the tabs mutually exclusive and accurate.
+   */
+  private statusFilter(status?: string | null): Prisma.ClientWhereInput | null {
+    const value = status?.trim().toLowerCase();
+    if (!value || value === 'all') return null;
+    const now = new Date();
+
+    if (value === 'expired') {
+      return {
+        OR: [
+          { status: { equals: 'expired', mode: 'insensitive' } },
+          {
+            status: { equals: 'active', mode: 'insensitive' },
+            subscriptions: {
+              some: { status: 'active', expireAt: { not: null } },
+            },
+            NOT: {
+              subscriptions: {
+                some: {
+                  status: 'active',
+                  OR: [{ expireAt: null }, { expireAt: { gte: now } }],
+                },
+              },
+            },
+          },
+        ],
+      };
+    }
+
+    if (value === 'active') {
+      return {
+        status: { equals: 'active', mode: 'insensitive' },
+        OR: [
+          { subscriptions: { none: { status: 'active' } } },
+          {
+            subscriptions: {
+              some: {
+                status: 'active',
+                OR: [{ expireAt: null }, { expireAt: { gte: now } }],
+              },
+            },
+          },
+        ],
+      };
+    }
+
+    if (value === 'inactive') {
+      return {
+        OR: [
+          { status: { equals: 'inactive', mode: 'insensitive' } },
+          { status: { equals: 'suspended', mode: 'insensitive' } },
+          { status: { equals: 'disabled', mode: 'insensitive' } },
+        ],
+      };
+    }
+
+    if (value === 'free') {
+      return { status: { equals: 'free', mode: 'insensitive' } };
+    }
+
+    return { status: { equals: value, mode: 'insensitive' } };
+  }
+
+  private effectiveStatus(client: any): string {
+    const status = String(client?.status ?? '');
+    if (status !== 'active') return status;
+    const subscription = Array.isArray(client?.subscriptions)
+      ? client.subscriptions[0]
+      : null;
+    if (
+      subscription?.expireAt &&
+      new Date(subscription.expireAt).getTime() < Date.now()
+    ) {
+      return 'expired';
+    }
+    return status;
+  }
+
   private toSafeClient(client: any, duePaisa = 0) {
     const safe = { ...client };
     const hasPppoePassword = Boolean(safe.pppoePasswordEnc);
     const hasNid = Boolean(safe.nidNumberEnc);
+    const effectiveStatus = this.effectiveStatus(safe);
     delete safe.pppoePasswordEnc;
     delete safe.nidNumberEnc;
-    return { ...safe, hasPppoePassword, hasNid, duePaisa };
+    return {
+      ...safe,
+      hasPppoePassword,
+      hasNid,
+      duePaisa,
+      effectiveStatus,
+    };
   }
 
   private async dueMap(tenantId: string, clientIds: string[]): Promise<Map<string, number>> {

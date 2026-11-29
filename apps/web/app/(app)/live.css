@@ -629,3 +629,240 @@ html[data-theme='dark'] .ai-global-link {
   }
 }
 
+/* ---- Client table additions ------------------------------------------- */
+
+.client-name-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.history-btn {
+  padding: 2px 7px !important;
+  font-size: 0.6rem !important;
+  min-height: 24px;
+}
+
+.tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  margin-left: 5px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(100, 116, 139, 0.12);
+  color: inherit;
+  font-size: 0.58rem;
+  font-weight: 700;
+}
+
+.demo-tab.active .tab-count {
+  background: rgba(245, 158, 11, 0.18);
+}
+
+.history-table {
+  min-width: 760px;
+}
+
+.history-method {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.history-ref {
+  max-width: 240px;
+  word-break: break-word;
+  white-space: normal;
+  font-size: 0.68rem;
+  color: #64748b;
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+.client-history-tabs {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  margin-bottom: 12px;
+}
+
+.client-history-tabs .demo-tab {
+  flex: none;
+}
+
+.password-visible-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.password-visible-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ---- Impersonation banner --------------------------------------------- */
+
+.impersonation-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 24px 0;
+  padding: 9px 13px;
+  border: 1px solid #fcd34d;
+  border-radius: 12px;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 0.7rem;
+  line-height: 1.45;
+}
+
+.impersonation-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: 9px;
+  background: rgba(245, 158, 11, 0.18);
+  color: #b45309;
+}
+
+.impersonation-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.impersonation-banner .demo-btn {
+  flex: none;
+}
+
+html[data-theme='dark'] .impersonation-banner {
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(245, 158, 11, 0.4);
+  color: #fcd34d;
+}
+
+/* ---- Upstream balance widget ----------------------------------------- */
+
+.upstream-balance-card {
+  margin-bottom: 16px;
+}
+
+.upstream-balance-body {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  margin-top: 6px;
+}
+
+.upstream-balance-value {
+  margin: 0 0 4px;
+  font-size: 1.85rem;
+  font-weight: 750;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+}
+
+html[data-theme='dark'] .upstream-balance-value {
+  color: #f8fafc;
+}
+
+/* ---- Mobile overrides ------------------------------------------------- */
+
+@media (max-width: 720px) {
+  .demo-page-head {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .demo-actions {
+    flex-wrap: wrap;
+  }
+
+  .demo-tabs {
+    max-width: 100%;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .demo-tab {
+    flex: none;
+  }
+
+  .demo-pagination {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .live-actions {
+    align-items: flex-start;
+  }
+
+  .live-actions .demo-btn,
+  .history-btn {
+    min-height: 32px;
+  }
+
+  .live-modal-backdrop {
+    padding: 8px;
+    place-items: start center;
+    overflow-y: auto;
+  }
+
+  .live-modal,
+  .live-modal.wide {
+    width: calc(100vw - 16px);
+    max-width: none;
+    max-height: 94vh;
+    padding: 14px;
+  }
+
+  .client-history-modal,
+  .client-password-modal {
+    width: calc(100vw - 16px) !important;
+    max-width: none !important;
+  }
+
+  .client-name-line {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .history-table {
+    min-width: 680px;
+  }
+
+  .impersonation-banner {
+    align-items: flex-start;
+    flex-wrap: wrap;
+    margin: 8px 12px 0;
+  }
+
+  .impersonation-text {
+    flex-basis: calc(100% - 40px);
+  }
+
+  .upstream-balance-body {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .upstream-balance-card .demo-card-head {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+}
+

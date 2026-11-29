@@ -9,6 +9,7 @@ interface AccessTokenPayload {
   sub: string;
   tenantId: string;
   type: 'access';
+  clientId?: string | null;
 }
 
 @Injectable()
@@ -48,6 +49,15 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       if (override.effect === 'deny') permissions.delete(override.permissionKey);
     }
 
+    let clientId = payload.clientId ?? null;
+    if (clientId) {
+      const client = await this.prisma.client.findFirst({
+        where: { id: clientId, tenantId: user.tenantId },
+        select: { id: true },
+      });
+      if (!client) clientId = null;
+    }
+
     return {
       id: user.id,
       tenantId: user.tenantId,
@@ -58,6 +68,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       roleLevel: user.role.level,
       permissions: [...permissions],
       areaIds: user.areaScopes.map((scope) => scope.areaId),
+      clientId,
     };
   }
 }

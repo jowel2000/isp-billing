@@ -7,6 +7,7 @@ import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import bcrypt from 'bcryptjs';
 import { createHash, randomBytes } from 'crypto';
+import { ClientAccountService } from '../clients/client-account.service';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AuthUser } from './types/auth-user';
 
@@ -21,6 +22,7 @@ export class AuthService {
     private readonly prisma: PrismaService,
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
+    private readonly clientAccounts: ClientAccountService,
   ) {}
 
   private get accessSecret(): string {
@@ -85,11 +87,11 @@ export class AuthService {
 
     let clientId: string | null = null;
     if (user.role.name === 'client') {
-      const client = await this.prisma.client.findFirst({
-        where: { tenantId: user.tenantId, mobile: user.mobile },
-        select: { id: true },
+      clientId = await this.clientAccounts.findClientIdForUser({
+        tenantId: user.tenantId,
+        mobile: user.mobile,
+        loginId: user.loginId,
       });
-      clientId = client?.id ?? null;
     }
 
     await this.logLogin({
@@ -121,7 +123,8 @@ export class AuthService {
       .catch(() => undefined);
 
     const authUser = await this.buildAuthUser(user.id);
-    return this.issueTokens(authUser, meta);
+    authUser.clientId = clientId;
+    return this.issueTokens(authUser, meta, clientId);
   }
 
   async refresh(refreshToken: string, meta: TokenMeta = {}) {
@@ -145,7 +148,16 @@ export class AuthService {
     });
 
     const authUser = await this.buildAuthUser(record.userId);
-    return this.issueTokens(authUser, meta);
+    let clientId: string | null = null;
+    if (authUser.role === 'client') {
+      clientId = await this.clientAccounts.findClientIdForUser({
+        tenantId: record.user.tenantId,
+        mobile: record.user.mobile,
+        loginId: record.user.loginId,
+      });
+    }
+    authUser.clientId = clientId;
+    return this.issueTokens(authUser, meta, clientId);
   }
 
   async logout(refreshToken: string) {
@@ -336,6 +348,136 @@ export class AuthService {
       roleLevel: user.role.level,
       permissions: [...permissions],
       areaIds: user.areaScopes.map((scope) => scope.areaId),
+      clientId: null,
+    };
+  }
+
+  /**
+   * Admin/Super Admin "Login as" for an admin or staff account.
+   * Issues a normal 15-minute access token for the target; the caller keeps
+   * the original tokens so the UI can switch back.
+   */
+  async impersonateUser(
+    actor: AuthUser,
+    targetUserId: string,
+    meta: TokenMeta = {},
+  ) {
+    if (actor.role !== 'super_admin' && actor.role !== 'admin') {
+      throw new UnauthorizedException('Only Super Admin or Admin can impersonate');
+    }
+    if (actor.id === targetUserId) {
+      throw new BadRequestException('You are already logged in as this user');
+    }
+
+    const target = await this.prisma.user.findFirst({
+      where: {
+        id: targetUserId,
+        tenantId: actor.tenantId,
+        status: 'active',
+      },
+      include: { role: true },
+    });
+    if (!target) throw new UnauthorizedException('Target user not found or inactive');
+    if (!['admin', 'staff'].includes(target.role.name)) {
+      throw new BadRequestException('Only admin or staff accounts can be impersonated here');
+    }
+    if (actor.role === 'admin' && target.role.name !== 'staff') {
+      throw new UnauthorizedException('Admin can only log in as staff');
+    }
+
+    const authUser = await this.buildAuthUser(target.id);
+    const tokens = await this.issueTokens(authUser, meta);
+
+    await this.prisma.auditLog
+      .create({
+        data: {
+          tenantId: actor.tenantId,
+          actorId: actor.id,
+          action: 'auth.impersonate.user',
+          entityType: 'user',
+          entityId: target.id,
+          after: JSON.stringify({
+            actorRole: actor.role,
+            targetRole: target.role.name,
+            targetLoginId: target.loginId,
+          }),
+          ip: meta.ip,
+        },
+      })
+      .catch(() => undefined);
+
+    return {
+      ...tokens,
+      impersonatedBy: {
+        id: actor.id,
+        name: actor.name,
+        role: actor.role,
+      },
+    };
+  }
+
+  /** Admin/Super Admin "Login as Client" — never allowed for staff. */
+  async impersonateClient(
+    actor: AuthUser,
+    clientId: string,
+    meta: TokenMeta = {},
+  ) {
+    if (actor.role !== 'super_admin' && actor.role !== 'admin') {
+      throw new UnauthorizedException('Only Super Admin or Admin can log in as a client');
+    }
+
+    const client = await this.prisma.client.findFirst({
+      where: {
+        id: clientId,
+        tenantId: actor.tenantId,
+        status: { not: 'removed' },
+      },
+      select: {
+        id: true,
+        name: true,
+        mobile: true,
+        publicId: true,
+        paymentCode: true,
+      },
+    });
+    if (!client) throw new UnauthorizedException('Client not found');
+
+    const { user, created } = await this.clientAccounts.ensureClientUser(
+      actor.tenantId,
+      client,
+      actor,
+    );
+
+    const authUser = await this.buildAuthUser(user.id);
+    authUser.clientId = client.id;
+    const tokens = await this.issueTokens(authUser, meta, client.id);
+
+    await this.prisma.auditLog
+      .create({
+        data: {
+          tenantId: actor.tenantId,
+          actorId: actor.id,
+          action: 'auth.impersonate.client',
+          entityType: 'client',
+          entityId: client.id,
+          after: JSON.stringify({
+            clientName: client.name,
+            publicId: client.publicId,
+            loginId: user.loginId,
+            createdAccount: created,
+          }),
+          ip: meta.ip,
+        },
+      })
+      .catch(() => undefined);
+
+    return {
+      ...tokens,
+      impersonatedBy: {
+        id: actor.id,
+        name: actor.name,
+        role: actor.role,
+      },
     };
   }
 
@@ -364,9 +506,18 @@ export class AuthService {
       .catch(() => undefined);
   }
 
-  private async issueTokens(user: AuthUser, meta: TokenMeta) {
+  private async issueTokens(
+    user: AuthUser,
+    meta: TokenMeta,
+    clientId: string | null = null,
+  ) {
     const accessToken = await this.jwt.signAsync(
-      { sub: user.id, tenantId: user.tenantId, type: 'access' },
+      {
+        sub: user.id,
+        tenantId: user.tenantId,
+        type: 'access',
+        clientId,
+      },
       {
         secret: this.accessSecret,
         expiresIn: (this.config.get<string>('JWT_ACCESS_TTL') || '15m') as never,

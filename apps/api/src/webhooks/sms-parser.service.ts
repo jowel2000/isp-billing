@@ -12,6 +12,8 @@ export interface ParsedSms {
   otpReason?: string;
   otpCandidates?: string[];
   blocked?: string;
+  /** bKash/Nagad/Rocket flow inferred from the SMS text. */
+  mfsChannel?: 'send_money' | 'cash_in' | 'cash_out' | 'merchant' | null;
 }
 
 interface OtpExtraction {
@@ -162,9 +164,10 @@ export class SmsParserService {
     const sender = normalize(rawSender ?? '');
     const source = `${sender} ${body}`;
 
-    // Block rule: messages that look like a payment marker ("pmt#123456" or
-    // "pmt 123456") are never processed — not as OTP, not as payment.
-    if (/\bpmt\s*#?\s*\d{4,8}\b/i.test(body) || /\bpmt\b/i.test(body)) {
+    // Block rule: only a numbered payment marker ("pmt#123456" or
+    // "pmt 123456") is ignored. A bare "pmt" word must not discard a real
+    // bKash/Nagad/Rocket transaction SMS.
+    if (/\bpmt\s*#?\s*\d{4,8}\b/i.test(body)) {
       return {
         kind: 'unknown',
         provider: null,
@@ -205,16 +208,18 @@ export class SmsParserService {
 
     const provider = this.detectProvider(source);
     const amount = firstMatch(body, [
-      /(?:Tk|Taka|৳)\s*([0-9,]+(?:\.\d{1,2})?)/i,
-      /([0-9,]+(?:\.\d{1,2})?)\s*(?:টাকা|Tk\b|Taka\b)/i,
+      /(?:Tk\.?|Taka|BDT|৳|Amount)\s*[:=]?\s*([0-9,]+(?:\.\d{1,2})?)/i,
+      /([0-9,]+(?:\.\d{1,2})?)\s*(?:টাকা|Tk\b|Taka\b|BDT\b)/i,
     ]);
     const trxId = firstMatch(body, [
-      /(?:Trx(?:\s*ID)?|Transaction(?:\s*ID)?|ট্রানজেকশন(?:\s*আইডি)?)\s*[:#]?\s*([A-Za-z0-9]{6,20})/i,
+      /(?:Trx\.?\s*(?:ID)?|Transaction\s*(?:ID|No\.?|Number)?|Txn\.?\s*(?:ID)?|TXN|ট্রানজেকশন(?:\s*আইডি)?)\s*[:#]?\s*([A-Za-z0-9_-]{6,32})/i,
     ]);
     const referenceCode = firstMatch(body, [
-      /\b(?:Ref(?:erence)?|রেফারেন্স)\b\s*(?:No\.?|Number|নং)?\s*[:#-]?\s*([A-Za-z0-9]{3,16})/i,
+      /\b(?:Ref(?:erence)?|Rf)\.?\s*(?:No\.?|Number|Code|নং)?\s*[:#-]?\s*([A-Za-z0-9]{3,16})/i,
+      /\b(?:রেফারেন্স)\b\s*(?:নং|নম্বর)?\s*[:#-]?\s*([A-Za-z0-9]{3,16})/i,
     ]);
     const senderMobile = this.extractMobile(body);
+    const mfsChannel = this.detectChannel(body);
 
     // A real payment message wins over the generic "any 6-digit code while an
     // OTP window is active" rule.
@@ -227,6 +232,7 @@ export class SmsParserService {
         trxId,
         referenceCode,
         senderMobile,
+        mfsChannel,
         otpCode: null,
       };
     }
@@ -234,7 +240,7 @@ export class SmsParserService {
     if (otpContext && extraction.code) {
       return {
         kind: 'otp',
-        provider: 'triangle',
+        provider: provider ?? 'triangle',
         amountPaisa: null,
         trxId: null,
         referenceCode: null,
@@ -271,6 +277,7 @@ export class SmsParserService {
         trxId,
         referenceCode,
         senderMobile,
+        mfsChannel,
         otpCode: null,
       };
     }
@@ -290,22 +297,54 @@ export class SmsParserService {
     const lower = source.toLowerCase();
     if (lower.includes('bkash') || lower.includes('বিকাশ')) return 'bkash';
     if (lower.includes('nagad') || lower.includes('নগদ')) return 'nagad';
-    if (lower.includes('rocket') || lower.includes('রকেট')) return 'rocket';
+    if (
+      lower.includes('rocket') ||
+      lower.includes('রকেট') ||
+      lower.includes('dbbl') ||
+      lower.includes('ডিবিবিএল') ||
+      /\b16216\b/.test(lower)
+    ) {
+      return 'rocket';
+    }
+    return null;
+  }
+
+  private detectChannel(
+    body: string,
+  ): 'send_money' | 'cash_in' | 'cash_out' | 'merchant' | null {
+    if (/(?:cash\s*in|ক্যাশ\s*ইন)/i.test(body)) return 'cash_in';
+    if (/(?:cash\s*out|ক্যাশ\s*আউট)/i.test(body)) return 'cash_out';
+    if (/(?:send\s*money|সেন্ড\s*মানি)/i.test(body)) return 'send_money';
+    if (/(?:merchant|মার্চেন্ট|payment)/i.test(body)) return 'merchant';
     return null;
   }
 
   private extractMobile(body: string): string | null {
-    const patterns = [
-      /(?:from|থেকে)\s*(?:\+?880|0)?([1-9]\d{9})/i,
-      /(?:\+?880|0)?([1-9]\d{9})/,
-    ];
-    for (const pattern of patterns) {
-      const match = body.match(pattern);
-      if (match?.[1]) {
-        const digits = match[1];
-        if (digits.length === 10) return `0${digits}`;
+    const candidates: string[] = [];
+
+    const near = body.match(
+      /(?:from|থেকে)\s*(?:\+?88)?0?[-\s]?(1[3-9](?:[-\s]?\d){8})/i,
+    );
+    if (near?.[1]) candidates.push(near[1]);
+
+    const generic = body.match(
+      /(?<![A-Za-z0-9])(?:\+?88)?0?[-\s]?(1[3-9](?:[-\s]?\d){8})(?![A-Za-z0-9])/g,
+    );
+    if (generic) {
+      for (const match of generic) {
+        const digits = match.replace(/\D/g, '');
+        candidates.push(digits);
       }
     }
+
+    for (const raw of candidates) {
+      let digits = raw.replace(/\D/g, '');
+      if (digits.startsWith('88') && digits.length === 13) digits = digits.slice(2);
+      if (digits.startsWith('880') && digits.length === 13) digits = digits.slice(3);
+      if (digits.length === 10 && digits.startsWith('1')) digits = `0${digits}`;
+      if (/^01[3-9]\d{8}$/.test(digits)) return digits;
+    }
+
     return null;
   }
 }

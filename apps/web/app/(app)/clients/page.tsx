@@ -3,9 +3,18 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { ClientFormModal } from '@/components/client-form-modal';
+import { ClientHistoryModal } from '@/components/client-history-modal';
+import { ClientPasswordModal } from '@/components/client-password-modal';
 import { Icon } from '@/components/icon';
 import { useLiveAuth } from '@/lib/live-auth';
-import type { ApiArea, ApiAreaSummary, ApiClient, ApiPackage } from '@/lib/live-api';
+import { beginImpersonation } from '@/lib/impersonation';
+import type {
+  ApiArea,
+  ApiAreaSummary,
+  ApiClient,
+  ApiPackage,
+  ClientStats,
+} from '@/lib/live-api';
 import {
   displayStatus,
   formatDate,
@@ -13,9 +22,11 @@ import {
   getAreas,
   getAreaSummary,
   getClients,
+  getClientStats,
   getCollectionReport,
   getDueReport,
   getPackages,
+  impersonateClient,
   revealClient,
   statusTone,
 } from '@/lib/live-api';
@@ -80,10 +91,16 @@ export default function LiveClientsPage() {
   const [formMode, setFormMode] = useState<'add' | 'edit' | null>(null);
   const [editing, setEditing] = useState<ApiClient | null>(null);
   const [reveal, setReveal] = useState<RevealState | null>(null);
+  const [stats, setStats] = useState<ClientStats | null>(null);
+  const [historyClient, setHistoryClient] = useState<ApiClient | null>(null);
+  const [passwordClient, setPasswordClient] = useState<ApiClient | null>(null);
+  const [impersonating, setImpersonating] = useState<string | null>(null);
   const [toast, setToast] = useState<{ message: string; error?: boolean } | null>(null);
 
   const canCreate = user?.permissions.includes('clients.create') ?? false;
   const canEdit = user?.permissions.includes('clients.edit') ?? false;
+  const canImpersonate =
+    user?.role === 'super_admin' || user?.role === 'admin';
   const canRevealPppoe =
     user?.permissions.includes('clients.reveal_credentials') ?? false;
   const canRevealNid = user?.permissions.includes('clients.view_nid') ?? false;
@@ -103,14 +120,18 @@ export default function LiveClientsPage() {
   }, [search]);
 
   useEffect(() => {
-    Promise.allSettled([getAreas(), getPackages(), getAreaSummary()]).then(
-      ([areaResult, packageResult, summaryResult]) => {
-        if (areaResult.status === 'fulfilled') setAreas(areaResult.value);
-        if (packageResult.status === 'fulfilled') setPackages(packageResult.value);
-        if (summaryResult.status === 'fulfilled') setAreaSummary(summaryResult.value);
-      },
-    );
-  }, [reloadKey]);
+    Promise.allSettled([
+      getAreas(),
+      getPackages(),
+      getAreaSummary(),
+      getClientStats(areaId || undefined),
+    ]).then(([areaResult, packageResult, summaryResult, statsResult]) => {
+      if (areaResult.status === 'fulfilled') setAreas(areaResult.value);
+      if (packageResult.status === 'fulfilled') setPackages(packageResult.value);
+      if (summaryResult.status === 'fulfilled') setAreaSummary(summaryResult.value);
+      if (statsResult.status === 'fulfilled') setStats(statsResult.value);
+    });
+  }, [reloadKey, areaId]);
 
   useEffect(() => {
     if (!user) return;
@@ -194,6 +215,40 @@ export default function LiveClientsPage() {
   function openEdit(client: ApiClient) {
     setEditing(client);
     setFormMode('edit');
+  }
+
+  function tabCount(value: string): number | null {
+    if (!stats) return null;
+    switch (value) {
+      case '':
+        return stats.total;
+      case 'active':
+        return stats.active;
+      case 'expired':
+        return stats.expired;
+      case 'inactive':
+        return stats.inactive;
+      case 'free':
+        return stats.free;
+      default:
+        return null;
+    }
+  }
+
+  async function onLoginAsClient(client: ApiClient) {
+    if (!canImpersonate || impersonating) return;
+    setImpersonating(client.id);
+    try {
+      const result = await impersonateClient(client.id);
+      beginImpersonation(result);
+    } catch (err) {
+      setToast({
+        message:
+          err instanceof Error ? err.message : 'Client হিসেবে লগইন করা যায়নি',
+        error: true,
+      });
+      setImpersonating(null);
+    }
   }
 
   async function openReveal(client: ApiClient, field: 'pppoe' | 'nid') {
@@ -464,19 +519,23 @@ export default function LiveClientsPage() {
           </div>
 
           <div className="demo-tabs">
-            {STATUS_TABS.map((tab) => (
-              <button
-                key={tab.value}
-                className={`demo-tab ${status === tab.value ? 'active' : ''}`}
-                type="button"
-                onClick={() => {
-                  setStatus(tab.value);
-                  setPage(1);
-                }}
-              >
-                {tab.label}
-              </button>
-            ))}
+            {STATUS_TABS.map((tab) => {
+              const count = tabCount(tab.value);
+              return (
+                <button
+                  key={tab.value}
+                  className={`demo-tab ${status === tab.value ? 'active' : ''}`}
+                  type="button"
+                  onClick={() => {
+                    setStatus(tab.value);
+                    setPage(1);
+                  }}
+                >
+                  {tab.label}
+                  {count !== null ? <span className="tab-count">{count}</span> : null}
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -503,6 +562,7 @@ export default function LiveClientsPage() {
                 <thead>
                   <tr>
                     <th>Client</th>
+                    <th>Client ID</th>
                     <th>Area</th>
                     <th>Package</th>
                     <th>Status</th>
@@ -520,19 +580,37 @@ export default function LiveClientsPage() {
                           <div className="live-client-name">
                             <span className="demo-avatar-sm">{initials(client.name)}</span>
                             <div>
-                              <span className="demo-cell-main">{client.name}</span>
+                              <div className="client-name-line">
+                                <span className="demo-cell-main">{client.name}</span>
+                                <button
+                                  className="demo-btn sm history-btn"
+                                  type="button"
+                                  title="Recharge history"
+                                  onClick={() => setHistoryClient(client)}
+                                >
+                                  <Icon name="clock" size={12} />
+                                  History
+                                </button>
+                              </div>
                               <span className="demo-cell-sub">
-                                {client.publicId} · {client.mobile}
-                                {client.paymentCode ? ` · ID ${client.paymentCode}` : ''}
+                                {client.mobile}
+                                {client.paymentCode
+                                  ? ` · Ref ${client.paymentCode}`
+                                  : ''}
                               </span>
                             </div>
                           </div>
                         </td>
+                        <td className="mono">{client.publicId}</td>
                         <td>{client.area?.name ?? '—'}</td>
                         <td>{subscription?.package?.name ?? '—'}</td>
                         <td>
-                          <span className={`demo-badge ${statusTone(client.status)}`}>
-                            {displayStatus(client.status)}
+                          <span
+                            className={`demo-badge ${statusTone(
+                              client.effectiveStatus ?? client.status,
+                            )}`}
+                          >
+                            {displayStatus(client.effectiveStatus ?? client.status)}
                           </span>
                         </td>
                         <td className="amount">
@@ -547,7 +625,29 @@ export default function LiveClientsPage() {
                                 type="button"
                                 onClick={() => openEdit(client)}
                               >
+                                <Icon name="edit" size={13} />
                                 Edit
+                              </button>
+                            ) : null}
+                            {canImpersonate ? (
+                              <button
+                                className="demo-btn sm"
+                                type="button"
+                                disabled={impersonating === client.id}
+                                onClick={() => void onLoginAsClient(client)}
+                                title="Client portal-এ লগইন করুন"
+                              >
+                                <Icon name="logout" size={13} />
+                                {impersonating === client.id ? '…' : 'Login'}
+                              </button>
+                            ) : null}
+                            {canEdit ? (
+                              <button
+                                className="demo-btn sm"
+                                type="button"
+                                onClick={() => setPasswordClient(client)}
+                              >
+                                Reset Password
                               </button>
                             ) : null}
                             {canRevealPppoe && client.hasPppoePassword ? (
@@ -573,6 +673,7 @@ export default function LiveClientsPage() {
                               </button>
                             ) : null}
                             {!canEdit &&
+                            !canImpersonate &&
                             !(canRevealPppoe && client.hasPppoePassword) &&
                             !(canRevealNid && client.hasNid) ? (
                               <span className="live-table-muted">—</span>
@@ -704,6 +805,24 @@ export default function LiveClientsPage() {
             )}
           </div>
         </div>
+      ) : null}
+
+      {historyClient ? (
+        <ClientHistoryModal
+          client={historyClient}
+          onClose={() => setHistoryClient(null)}
+        />
+      ) : null}
+
+      {passwordClient ? (
+        <ClientPasswordModal
+          client={passwordClient}
+          onClose={() => setPasswordClient(null)}
+          onSaved={(message) => {
+            setPasswordClient(null);
+            setToast({ message });
+          }}
+        />
       ) : null}
 
       {toast ? (

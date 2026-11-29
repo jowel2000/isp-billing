@@ -57,6 +57,7 @@ export default function LiveSettingsPage() {
   const [autoForm, setAutoForm] = useState({
     enabled: false,
     thresholdTaka: '0',
+    smsAutoRechargeEnabled: true,
   });
 
   const canTax = user?.permissions.includes('settings.tax') ?? false;
@@ -144,6 +145,7 @@ export default function LiveSettingsPage() {
       setAutoForm({
         enabled: data.enabled,
         thresholdTaka: String(data.approvalThresholdPaisa / 100),
+        smsAutoRechargeEnabled: data.smsAutoRechargeEnabled !== false,
       });
     }
 
@@ -221,6 +223,7 @@ export default function LiveSettingsPage() {
       const updated = await updateAutoRechargeSettings({
         enabled: autoForm.enabled,
         approvalThresholdPaisa: Math.round(Number(autoForm.thresholdTaka || 0) * 100),
+        smsAutoRechargeEnabled: autoForm.smsAutoRechargeEnabled,
       });
       setAuto(updated);
       setToast({ message: 'Auto-recharge সেটিংস সেভ হয়েছে।' });
@@ -500,6 +503,27 @@ export default function LiveSettingsPage() {
                         setAutoForm((current) => ({
                           ...current,
                           enabled: event.target.checked,
+                        }))
+                      }
+                      style={{ width: 18, height: 18, accentColor: '#f59e0b' }}
+                    />
+                  </label>
+                  <label className="demo-toggle-row">
+                    <div>
+                      <strong>SMS Auto-recharge</strong>
+                      <small>
+                        Reference-matched bKash/Nagad/Rocket SMS সরাসরি recharge
+                        queue করবে। বন্ধ করলে payment verify হলেও recharge manual
+                        review-এ থাকবে।
+                      </small>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={autoForm.smsAutoRechargeEnabled}
+                      onChange={(event) =>
+                        setAutoForm((current) => ({
+                          ...current,
+                          smsAutoRechargeEnabled: event.target.checked,
                         }))
                       }
                       style={{ width: 18, height: 18, accentColor: '#f59e0b' }}

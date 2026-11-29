@@ -17,6 +17,7 @@ import type { AuthUser } from '../auth/types/auth-user';
 import { ClientsService } from './clients.service';
 import { CreateClientDto } from './dto/create-client.dto';
 import { ListClientsDto } from './dto/list-clients.dto';
+import { ResetClientPasswordDto } from './dto/reset-client-password.dto';
 import { RevealSensitiveDto } from './dto/reveal.dto';
 import { UpdateClientDto } from './dto/update-client.dto';
 
@@ -35,6 +36,32 @@ export class ClientsController {
   @RequirePermissions('clients.create')
   create(@CurrentUser() user: AuthUser, @Body() dto: CreateClientDto) {
     return this.clientsService.create(user, dto);
+  }
+
+  /** Accurate tab counts for the current area (expired includes date-expired). */
+  @Get('stats')
+  @RequirePermissions('clients.view')
+  stats(
+    @CurrentUser() user: AuthUser,
+    @Query('areaId') areaId?: string,
+  ) {
+    return this.clientsService.stats(user, areaId);
+  }
+
+  @Get(':id/recharge-history')
+  @RequirePermissions('clients.view')
+  rechargeHistory(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.clientsService.rechargeHistory(user, id);
+  }
+
+  @Post(':id/reset-password')
+  @RequirePermissions('clients.edit')
+  resetPassword(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: ResetClientPasswordDto,
+  ) {
+    return this.clientsService.resetPassword(user, id, dto.password);
   }
 
   @Get(':id')

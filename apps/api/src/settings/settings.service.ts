@@ -206,7 +206,7 @@ export class SettingsService {
   }
 
   async getAutoRecharge(tenantId: string) {
-    const [enabled, threshold] = await this.prisma.$transaction([
+    const [enabled, threshold, smsAuto] = await this.prisma.$transaction([
       this.prisma.setting.findUnique({
         where: { tenantId_key: { tenantId, key: 'auto_recharge_enabled' } },
       }),
@@ -215,16 +215,21 @@ export class SettingsService {
           tenantId_key: { tenantId, key: 'auto_recharge_approval_threshold_paisa' },
         },
       }),
+      this.prisma.setting.findUnique({
+        where: { tenantId_key: { tenantId, key: 'sms_auto_recharge_enabled' } },
+      }),
     ]);
 
     return {
       enabled: enabled?.value === 'true',
       approvalThresholdPaisa: Number(threshold?.value ?? 0),
+      // Default ON for reference-matched bKash/Nagad/Rocket SMS.
+      smsAutoRechargeEnabled: smsAuto?.value !== 'false',
     };
   }
 
   async updateAutoRecharge(actor: AuthUser, dto: UpdateAutoRechargeDto) {
-    await this.prisma.$transaction([
+    const writes: any[] = [
       this.prisma.setting.upsert({
         where: {
           tenantId_key: { tenantId: actor.tenantId, key: 'auto_recharge_enabled' },
@@ -250,7 +255,28 @@ export class SettingsService {
           value: String(dto.approvalThresholdPaisa ?? 0),
         },
       }),
-    ]);
+    ];
+
+    if (dto.smsAutoRechargeEnabled !== undefined) {
+      writes.push(
+        this.prisma.setting.upsert({
+          where: {
+            tenantId_key: {
+              tenantId: actor.tenantId,
+              key: 'sms_auto_recharge_enabled',
+            },
+          },
+          update: { value: dto.smsAutoRechargeEnabled ? 'true' : 'false' },
+          create: {
+            tenantId: actor.tenantId,
+            key: 'sms_auto_recharge_enabled',
+            value: dto.smsAutoRechargeEnabled ? 'true' : 'false',
+          },
+        }),
+      );
+    }
+
+    await this.prisma.$transaction(writes);
 
     await this.audit(actor, 'settings.auto_recharge.update', actor.tenantId, dto);
     return this.getAutoRecharge(actor.tenantId);

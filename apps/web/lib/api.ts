@@ -11,6 +11,7 @@ export interface AuthUser {
   roleLevel: number;
   permissions: string[];
   areaIds: string[];
+  clientId?: string | null;
 }
 
 export interface LoginResponse {

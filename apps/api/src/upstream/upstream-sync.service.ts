@@ -22,6 +22,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { SyncStatusService } from '../sync/sync-status.service';
 import { ExecutionModeService } from './execution-mode.service';
 import { OtpWindowService } from './otp-window.service';
+import { UpstreamBalanceService } from './upstream-balance.service';
 
 interface SyncReport {
   status: 'completed' | 'otp_required' | 'failed' | 'busy' | 'locked' | 'cooldown';
@@ -122,6 +123,7 @@ export class UpstreamSyncService implements OnModuleInit {
     private readonly otpWindows: OtpWindowService,
     private readonly executionMode: ExecutionModeService,
     private readonly aiPlan: AiPlanService,
+    private readonly upstreamBalance: UpstreamBalanceService,
   ) {}
 
   onModuleInit() {
@@ -339,7 +341,10 @@ export class UpstreamSyncService implements OnModuleInit {
         if (envelope.accessToken) {
           client.restoreAuthTokens(envelope.accessToken, envelope.refreshToken);
           client.restoreOtpChallenge(envelope.challengeToken, envelope.browserToken);
-          await client.getDashboard();
+          const dashboard = await client.getDashboard();
+          await this.upstreamBalance
+            .captureFromDashboard(tenantId, dashboard)
+            .catch(() => undefined);
           await this.prisma.upstreamSession.update({
             where: { id: active.id },
             data: { lastVerifiedAt: new Date() },
@@ -475,7 +480,10 @@ export class UpstreamSyncService implements OnModuleInit {
         client.restoreSession(envelope.cookies);
         client.restoreOtpChallenge(envelope.challengeToken, envelope.browserToken);
         client.restoreAuthTokens(envelope.accessToken, envelope.refreshToken);
-        await client.getDashboard();
+        const dashboard = await client.getDashboard();
+        await this.upstreamBalance
+          .captureFromDashboard(tenantId, dashboard)
+          .catch(() => undefined);
         await this.prisma.upstreamSession.update({
           where: { id: active.id },
           data: { lastVerifiedAt: new Date() },
@@ -1569,7 +1577,10 @@ export class UpstreamSyncService implements OnModuleInit {
       client.restoreAuthTokens(envelope.accessToken, envelope.refreshToken);
       client.restoreCredentials(username, password);
       try {
-        await client.getDashboard();
+        const dashboard = await client.getDashboard();
+        await this.upstreamBalance
+          .captureFromDashboard(tenantId, dashboard)
+          .catch(() => undefined);
       } catch {
         // Session unusable — will need OTP; jobs stay queued.
         result.errors.push('SESSION_EXPIRED — refresh via OTP before recharge');

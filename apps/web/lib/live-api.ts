@@ -1,3 +1,4 @@
+import type { AuthUser } from './api';
 import { API_URL, getAccessToken, refreshSession } from './api';
 
 export interface ApiClient {
@@ -9,6 +10,8 @@ export interface ApiClient {
   altMobile?: string | null;
   address?: string | null;
   status: string;
+  /** Derived: active clients whose subscription has expired show "expired". */
+  effectiveStatus?: string;
   billingType: string;
   pppoeUsername?: string | null;
   ipAddress?: string | null;
@@ -261,6 +264,82 @@ export function revealClient(id: string, field: 'pppoe' | 'nid') {
   return liveFetch<{ field: string; value: string }>(`/clients/${id}/reveal`, {
     method: 'POST',
     body: JSON.stringify({ field }),
+  });
+}
+
+export interface ClientStats {
+  total: number;
+  active: number;
+  expired: number;
+  inactive: number;
+  free: number;
+}
+
+export function getClientStats(areaId?: string) {
+  const query = areaId ? `?areaId=${encodeURIComponent(areaId)}` : '';
+  return liveFetch<ClientStats>(`/clients/stats${query}`);
+}
+
+export interface ClientRechargePayment {
+  id: string;
+  amount: number;
+  trxId: string | null;
+  senderNumber: string | null;
+  method: string;
+  provider: string;
+  accountType: string;
+  channel: string;
+  status: string;
+  referenceCode: string | null;
+  paidAt: string | null;
+  createdAt: string;
+  smsVerification: {
+    id: string;
+    status: string;
+    sender: string | null;
+    trxId: string | null;
+    referenceCode: string | null;
+    createdAt: string;
+  } | null;
+}
+
+export interface ClientRechargeJob {
+  id: string;
+  amount: number;
+  durationDays: number | null;
+  status: string;
+  attempts: number;
+  upstreamRef: string | null;
+  lastError: string | null;
+  createdAt: string;
+}
+
+export interface ClientRechargeHistory {
+  client: {
+    id: string;
+    name: string;
+    publicId: string;
+    paymentCode: string | null;
+    mobile: string;
+    status: string;
+  };
+  payments: ClientRechargePayment[];
+  recharges: ClientRechargeJob[];
+}
+
+export function getClientRechargeHistory(id: string) {
+  return liveFetch<ClientRechargeHistory>(`/clients/${id}/recharge-history`);
+}
+
+export function resetClientPassword(id: string, password: string) {
+  return liveFetch<{
+    success: boolean;
+    loginId: string;
+    mobile: string;
+    createdAccount: boolean;
+  }>(`/clients/${id}/reset-password`, {
+    method: 'POST',
+    body: JSON.stringify({ password }),
   });
 }
 
@@ -528,6 +607,11 @@ export function matchSmsPayment(id: string, clientId: string) {
     clientName: string;
     status: string;
     rechargeQueued: boolean;
+    rechargeJob?: {
+      id: string;
+      status: string;
+      durationDays: number | null;
+    } | null;
   }>(`/webhooks/sms/${id}/match`, {
     method: 'POST',
     body: JSON.stringify({ clientId }),
@@ -547,6 +631,28 @@ export interface UpstreamSyncResult {
 
 export function syncUpstream() {
   return liveFetch<UpstreamSyncResult>('/upstream/sync', {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
+
+export interface UpstreamBalanceState {
+  amountPaisa: number | null;
+  currency: 'BDT';
+  capturedAt: string | null;
+  lastCheckedAt: string | null;
+  source: string | null;
+  status: 'ok' | 'cached' | 'not_connected' | 'session_expired' | 'unparsed' | 'error';
+  message?: string;
+  balanceKey?: string | null;
+}
+
+export function getUpstreamBalance() {
+  return liveFetch<UpstreamBalanceState>('/upstream/balance');
+}
+
+export function refreshUpstreamBalance() {
+  return liveFetch<UpstreamBalanceState>('/upstream/balance/refresh', {
     method: 'POST',
     body: JSON.stringify({}),
   });
@@ -806,6 +912,32 @@ export function resetUserPassword(id: string, password: string) {
   });
 }
 
+export interface ImpersonationResult {
+  accessToken: string;
+  refreshToken: string;
+  expiresIn: number;
+  user: AuthUser;
+  impersonatedBy: {
+    id: string;
+    name: string;
+    role: string;
+  };
+}
+
+export function impersonateUser(id: string) {
+  return liveFetch<ImpersonationResult>(`/auth/impersonate/user/${id}`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
+
+export function impersonateClient(id: string) {
+  return liveFetch<ImpersonationResult>(`/auth/impersonate/client/${id}`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
+
 export interface Branding {
   name: string;
   logoDataUrl: string | null;
@@ -858,6 +990,7 @@ export interface SmsSettings {
 export interface AutoRechargeSettings {
   enabled: boolean;
   approvalThresholdPaisa: number;
+  smsAutoRechargeEnabled: boolean;
 }
 
 export interface PortalSummary {

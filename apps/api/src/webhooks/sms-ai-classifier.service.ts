@@ -14,6 +14,12 @@ export interface SmsAiClassification {
   /** True when the caller should use the deterministic parser instead. */
   fallback: boolean;
   error?: string;
+  /** Verified payment fields (only filled from validated SMS text). */
+  isPayment: boolean;
+  amountPaisa: number | null;
+  trxId: string | null;
+  referenceCode: string | null;
+  senderMobile: string | null;
 }
 
 export interface ValidatedAiResult {
@@ -23,7 +29,20 @@ export interface ValidatedAiResult {
   confidence: number;
   reason: string;
   fallback: boolean;
+  isPayment: boolean;
+  amountPaisa: number | null;
+  trxId: string | null;
+  referenceCode: string | null;
+  senderMobile: string | null;
 }
+
+const EMPTY_PAYMENT = {
+  isPayment: false,
+  amountPaisa: null as number | null,
+  trxId: null as string | null,
+  referenceCode: null as string | null,
+  senderMobile: null as string | null,
+};
 
 const CATEGORY_MAP: Record<string, SmsAiCategory> = {
   UPSTREAM_OTP: 'UPSTREAM_OTP',
@@ -119,6 +138,100 @@ function normalizeOtp(value: unknown, body: string): string | null {
   return candidate;
 }
 
+function normalizeAiAmount(value: unknown, body: string): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const cleaned = normalizeDigits(String(value))
+    .replace(/(?:BDT|Tk\.?|৳|Taka)/gi, '')
+    .replace(/,/g, '')
+    .trim();
+  const number = Number(cleaned);
+  if (!Number.isFinite(number) || number <= 0 || number > 10_000_000) return null;
+
+  const normalizedBody = normalizeDigits(body).replace(/,/g, '');
+  const variants = [String(number), number.toFixed(2)];
+  if (Number.isInteger(number)) variants.push(number.toFixed(0));
+  if (!variants.some((candidate) => normalizedBody.includes(candidate))) return null;
+
+  return Math.round(number * 100);
+}
+
+function normalizeAiToken(
+  value: unknown,
+  body: string,
+  min: number,
+  max: number,
+): string | null {
+  const candidate = String(value ?? '')
+    .trim()
+    .replace(/^[#:.\s]+|[#:.\s]+$/g, '');
+  if (!new RegExp(`^[A-Za-z0-9_-]{${min},${max}}$`).test(candidate)) return null;
+
+  const normalizedBody = normalizeDigits(body).toUpperCase();
+  if (!normalizedBody.includes(candidate.toUpperCase())) return null;
+  return candidate;
+}
+
+function normalizeAiMobile(value: unknown, body: string): string | null {
+  let digits = normalizeDigits(String(value ?? '')).replace(/\D/g, '');
+  if (digits.startsWith('88') && digits.length === 13) digits = digits.slice(2);
+  if (digits.startsWith('880') && digits.length === 13) digits = digits.slice(3);
+  if (digits.length === 10 && digits.startsWith('1')) digits = `0${digits}`;
+  if (!/^01[3-9]\d{8}$/.test(digits)) return null;
+
+  const bodyDigits = normalizeDigits(body).replace(/\D/g, '');
+  return bodyDigits.includes(digits) || bodyDigits.includes(digits.slice(1))
+    ? digits
+    : null;
+}
+
+function sanitizePaymentFields(
+  record: Record<string, unknown>,
+  category: SmsAiCategory,
+  body: string,
+  confidence: number,
+  minConfidence: number,
+): Pick<
+  ValidatedAiResult,
+  'isPayment' | 'amountPaisa' | 'trxId' | 'referenceCode' | 'senderMobile'
+> {
+  if (!['BKASH', 'NAGAD', 'ROCKET'].includes(category)) return { ...EMPTY_PAYMENT };
+  if (confidence < minConfidence) return { ...EMPTY_PAYMENT };
+
+  const flag = record.is_payment ?? record.isPayment;
+  const isPayment =
+    flag === true || String(flag ?? '').trim().toLowerCase() === 'true';
+  if (!isPayment) return { ...EMPTY_PAYMENT };
+
+  const amountPaisa = normalizeAiAmount(
+    record.amount ?? record.amount_bdt ?? record.amountPaisa,
+    body,
+  );
+  const trxId = normalizeAiToken(
+    record.trx_id ?? record.trxId ?? record.transaction_id,
+    body,
+    6,
+    32,
+  );
+  const referenceCode = normalizeAiToken(
+    record.reference ?? record.reference_code ?? record.ref,
+    body,
+    3,
+    16,
+  );
+  const senderMobile = normalizeAiMobile(
+    record.sender_mobile ?? record.senderMobile,
+    body,
+  );
+
+  return {
+    isPayment: Boolean(amountPaisa || trxId),
+    amountPaisa,
+    trxId,
+    referenceCode,
+    senderMobile,
+  };
+}
+
 /**
  * Validates the model output before it can ever reach the upstream login.
  * The AI is untrusted: it must return a category, and any OTP must be a
@@ -137,6 +250,7 @@ export function sanitizeAiResult(
       confidence: 0,
       reason: 'AI returned an invalid response',
       fallback: true,
+      ...EMPTY_PAYMENT,
     };
   }
 
@@ -155,6 +269,7 @@ export function sanitizeAiResult(
       confidence,
       reason: reason || `${category} message — no upstream login OTP`,
       fallback: false,
+      ...sanitizePaymentFields(record, category, body, confidence, minConfidence),
     };
   }
 
@@ -166,6 +281,7 @@ export function sanitizeAiResult(
       confidence,
       reason: reason || 'Not an upstream OTP',
       fallback: false,
+      ...EMPTY_PAYMENT,
     };
   }
 
@@ -183,6 +299,7 @@ export function sanitizeAiResult(
       confidence,
       reason: reason || 'AI marked this as not an OTP',
       fallback: true,
+      ...EMPTY_PAYMENT,
     };
   }
 
@@ -194,6 +311,7 @@ export function sanitizeAiResult(
       confidence,
       reason: `AI confidence ${confidence.toFixed(2)} below ${minConfidence.toFixed(2)}`,
       fallback: true,
+      ...EMPTY_PAYMENT,
     };
   }
 
@@ -206,6 +324,7 @@ export function sanitizeAiResult(
       confidence,
       reason: reason || 'AI OTP was missing, ambiguous, or not present in the SMS',
       fallback: true,
+      ...EMPTY_PAYMENT,
     };
   }
 
@@ -216,6 +335,7 @@ export function sanitizeAiResult(
     confidence,
     reason: reason || 'Upstream login OTP',
     fallback: false,
+    ...EMPTY_PAYMENT,
   };
 }
 
@@ -355,16 +475,20 @@ Rules:
 3. The extracted OTP must appear verbatim in the SMS. If there are multiple possible codes or you are unsure, return is_otp=false and otp=null.
 4. The SMS may be in English, Bengali, or Banglish. Bengali digits must be understood (e.g. ১২৩৪৫৬).
 5. Return confidence 0.0-1.0.
+6. For BKASH/NAGAD/ROCKET Receive/Send Money, Cash In, Cash Out, or Merchant Payment messages, set is_payment=true and extract amount (BDT), trx_id, reference, and sender_mobile. Use null when a value is not clearly present. Never invent a value.
+7. A Reference is the short 4-digit code in the SMS; it is NOT the Trx ID.
+8. For an MFS OTP, balance notice, promotion, or unrelated message: is_payment=false and all payment fields null.
 
 Return ONLY this JSON object (no markdown, no extra text):
-{"category":"UPSTREAM_OTP|BKASH|NAGAD|ROCKET|OTHER","is_otp":true|false,"otp":"code or null","confidence":0.0,"reason":"brief explanation"}
+{"category":"UPSTREAM_OTP|BKASH|NAGAD|ROCKET|OTHER","is_otp":true|false,"otp":"code or null","is_payment":true|false,"amount":"250.00","trx_id":"ABC123XY","reference":"1000","sender_mobile":"01712345678","confidence":0.0,"reason":"brief explanation"}
 
 Examples:
-- Sender: UpstreamAuth | "Your login verification code is 489210." -> {"category":"UPSTREAM_OTP","is_otp":true,"otp":"489210","confidence":0.99,"reason":"login verification code"}
-- Sender: LISP | "Your ID is 123456 and your one time password is 654321." -> {"category":"UPSTREAM_OTP","is_otp":true,"otp":"654321","confidence":0.98,"reason":"one time password, ID ignored"}
-- Sender: bKash | "You have received Tk 250.00 from 01712345678. Trx ID ABC123XY. Ref 1000." -> {"category":"BKASH","is_otp":false,"otp":null,"confidence":0.99,"reason":"bKash payment"}
-- Sender: bKash | "Your bKash verification code is 123456." -> {"category":"BKASH","is_otp":false,"otp":null,"confidence":0.99,"reason":"bKash code, not upstream"}
-- Sender: 01339912544 | "আপনার OTP হলো ১২৩৪৫৬" -> {"category":"UPSTREAM_OTP","is_otp":true,"otp":"123456","confidence":0.97,"reason":"Bengali OTP"}
+- Sender: UpstreamAuth | "Your login verification code is 489210." -> {"category":"UPSTREAM_OTP","is_otp":true,"otp":"489210","is_payment":false,"amount":null,"trx_id":null,"reference":null,"sender_mobile":null,"confidence":0.99,"reason":"login verification code"}
+- Sender: LISP | "Your ID is 123456 and your one time password is 654321." -> {"category":"UPSTREAM_OTP","is_otp":true,"otp":"654321","is_payment":false,"amount":null,"trx_id":null,"reference":null,"sender_mobile":null,"confidence":0.98,"reason":"one time password, ID ignored"}
+- Sender: bKash | "You have received Tk 250.00 from 01712345678. Trx ID ABC123XY. Ref 1000." -> {"category":"BKASH","is_otp":false,"otp":null,"is_payment":true,"amount":"250.00","trx_id":"ABC123XY","reference":"1000","sender_mobile":"01712345678","confidence":0.99,"reason":"bKash receive payment"}
+- Sender: bKash | "Your bKash verification code is 123456." -> {"category":"BKASH","is_otp":false,"otp":null,"is_payment":false,"amount":null,"trx_id":null,"reference":null,"sender_mobile":null,"confidence":0.99,"reason":"bKash code, not a payment"}
+- Sender: Rocket | "TxnID: 1234567890. You have received BDT 500.00 from 01812345678. Ref. 1001." -> {"category":"ROCKET","is_otp":false,"otp":null,"is_payment":true,"amount":"500.00","trx_id":"1234567890","reference":"1001","sender_mobile":"01812345678","confidence":0.98,"reason":"Rocket receive payment"}
+- Sender: 01339912544 | "আপনার OTP হলো ১২৩৪৫৬" -> {"category":"UPSTREAM_OTP","is_otp":true,"otp":"123456","is_payment":false,"amount":null,"trx_id":null,"reference":null,"sender_mobile":null,"confidence":0.97,"reason":"Bengali OTP"}
 
 SMS sender: ${sender ?? 'unknown'}
 SMS text:
@@ -386,7 +510,7 @@ ${body}`;
         contents: [{ role: 'user', parts: [{ text: prompt }] }],
         generationConfig: {
           temperature: 0,
-          maxOutputTokens: 300,
+          maxOutputTokens: 500,
           responseMimeType: 'application/json',
         },
       }),
@@ -437,7 +561,7 @@ ${body}`;
     const body: Record<string, unknown> = {
       model,
       temperature: 0,
-      max_tokens: 300,
+      max_tokens: 500,
       messages: [
         {
           role: 'system',
@@ -532,6 +656,7 @@ ${body}`;
         model: settings.model,
         fallback: true,
         error: message.slice(0, 300),
+        ...EMPTY_PAYMENT,
       };
     } finally {
       clearTimeout(timer);

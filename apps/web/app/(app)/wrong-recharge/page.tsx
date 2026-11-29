@@ -60,8 +60,21 @@ export default function WrongRechargePage() {
     }
 
     try {
-      const sms = await getSmsInbound({ status: 'unmatched', limit: 50 });
-      setSmsUnmatched(sms.data);
+      const [unmatchedResult, errorResult] = await Promise.allSettled([
+        getSmsInbound({ status: 'unmatched', limit: 50 }),
+        getSmsInbound({ status: 'error', limit: 50 }),
+      ]);
+      const rows = [
+        ...(unmatchedResult.status === 'fulfilled'
+          ? unmatchedResult.value.data
+          : []),
+        ...(errorResult.status === 'fulfilled' ? errorResult.value.data : []),
+      ];
+      rows.sort(
+        (a, b) =>
+          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+      );
+      setSmsUnmatched(rows);
     } catch {
       setSmsUnmatched([]);
     }
@@ -113,8 +126,15 @@ export default function WrongRechargePage() {
     setSmsSaving(true);
     try {
       const result = await matchSmsPayment(smsMatch.id, client.id);
+      const job = result.rechargeJob;
       setToast({
-        message: `${client.name}-এ match হয়েছে · ${result.status}`,
+        message: `${client.name}-এ match হয়েছে · ${result.status}${
+          job?.status
+            ? ` · recharge ${job.status}${
+                job.durationDays ? ` (${job.durationDays} দিন)` : ''
+              }`
+            : ''
+        }`,
       });
       setSmsMatch(null);
       setSmsSearch('');
@@ -362,10 +382,10 @@ export default function WrongRechargePage() {
       <article className="demo-card">
         <div className="demo-card-head">
           <div>
-            <h3>SMS Payments — Reference নেই</h3>
+            <h3>SMS Payments — Reference নেই / Parse Error</h3>
             <p>
-              Personal নম্বরে Reference ছাড়া টাকা এলে এখানে রিভিউ করুন — sender
-              number দেখে সঠিক ক্লায়েন্ট বেছে নিন
+              Personal নম্বরে Reference ছাড়া টাকা এলে বা amount/TrxID parse না
+              হলে এখানে রিভিউ করুন — sender number দেখে সঠিক ক্লায়েন্ট বেছে নিন
             </p>
           </div>
           <span className="demo-badge red">{smsUnmatched.length}</span>
@@ -411,13 +431,19 @@ export default function WrongRechargePage() {
                       <button
                         className="demo-btn primary sm"
                         type="button"
+                        disabled={!sms.amountPaisa}
+                        title={
+                          sms.amountPaisa
+                            ? 'Select a client'
+                            : 'Amount parse হয়নি — SMS body দেখে manual payment দিন'
+                        }
                         onClick={() => {
                           setSmsMatch(sms);
                           setSmsSearch('');
                           setSmsResults([]);
                         }}
                       >
-                        Match Client
+                        {sms.amountPaisa ? 'Match Client' : 'Amount নেই'}
                       </button>
                     </td>
                   </tr>

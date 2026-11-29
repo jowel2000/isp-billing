@@ -1,0 +1,127 @@
+'use client';
+
+import { FormEvent, useState } from 'react';
+import type { ApiClient } from '@/lib/live-api';
+import { resetClientPassword } from '@/lib/live-api';
+import { Icon } from './icon';
+
+export function ClientPasswordModal({
+  client,
+  onClose,
+  onSaved,
+}: {
+  client: ApiClient;
+  onClose: () => void;
+  onSaved: (message: string) => void;
+}) {
+  const [password, setPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [show, setShow] = useState(true);
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError('');
+
+    if (password.length < 8) {
+      setError('পাসওয়ার্ড কমপক্ষে ৮ অক্ষর হতে হবে');
+      return;
+    }
+    if (password !== confirm) {
+      setError('দুইটি পাসওয়ার্ড মিলছে না');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const result = await resetClientPassword(client.id, password);
+      onSaved(
+        `Client portal password সেট হয়েছে — Login ID: ${result.loginId}${
+          result.createdAccount ? ' (নতুন portal account তৈরি হয়েছে)' : ''
+        }`,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'পাসওয়ার্ড সেট করা যায়নি');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="live-modal-backdrop" onMouseDown={onClose}>
+      <div
+        className="live-modal client-password-modal"
+        onMouseDown={(event) => event.stopPropagation()}
+      >
+        <div className="live-modal-head">
+          <div>
+            <h3>Client Portal Password</h3>
+            <p>
+              {client.name} · Client ID {client.publicId}
+              {client.paymentCode ? ` · Login ID ${client.paymentCode}` : ''}
+            </p>
+          </div>
+          <button className="live-modal-close" type="button" onClick={onClose}>
+            <Icon name="close" size={17} />
+          </button>
+        </div>
+
+        <form onSubmit={onSubmit}>
+          <div className="live-form-grid">
+            <div className="live-field full">
+              <label htmlFor="client-new-password">নতুন পাসওয়ার্ড *</label>
+              <div className="password-visible-row">
+                <input
+                  id="client-new-password"
+                  type={show ? 'text' : 'password'}
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  autoComplete="new-password"
+                  minLength={8}
+                  placeholder="কমপক্ষে ৮ অক্ষর"
+                />
+                <button
+                  className="demo-btn ghost sm"
+                  type="button"
+                  onClick={() => setShow((current) => !current)}
+                >
+                  <Icon name={show ? 'eye-off' : 'eye'} size={14} />
+                  {show ? 'Hide' : 'Show'}
+                </button>
+              </div>
+              <small>
+                টাইপ করা পাসওয়ার্ড দেখা যাবে; সেভ হলে backend-এ bcrypt hash হয়ে
+                থাকবে। Login ID সাধারণত ক্লায়েন্টের ৪-ডিজিট payment code।
+              </small>
+            </div>
+
+            <div className="live-field full">
+              <label htmlFor="client-confirm-password">আবার লিখুন *</label>
+              <input
+                id="client-confirm-password"
+                type="text"
+                value={confirm}
+                onChange={(event) => setConfirm(event.target.value)}
+                autoComplete="new-password"
+                minLength={8}
+              />
+            </div>
+          </div>
+
+          {error ? <div className="live-error">{error}</div> : null}
+
+          <div className="live-form-actions">
+            <button className="demo-btn" type="button" onClick={onClose}>
+              বাতিল
+            </button>
+            <button className="demo-btn primary" type="submit" disabled={saving}>
+              <Icon name="check" size={14} />
+              {saving ? 'সেভ হচ্ছে…' : 'পাসওয়ার্ড সেভ করুন'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

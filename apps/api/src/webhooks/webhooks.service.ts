@@ -240,7 +240,37 @@ export class WebhooksService {
         } else if (!parsed.provider) {
           parsed = { ...parsed, provider };
         }
+
+        // AI-verified payment fields only fill gaps; the deterministic parser
+        // remains the primary source and AI values must exist in the SMS.
+        if (ai.isPayment && !parsed.blocked) {
+          parsed = {
+            ...parsed,
+            kind: 'payment',
+            provider: parsed.provider ?? provider,
+            amountPaisa: parsed.amountPaisa ?? ai.amountPaisa,
+            trxId: parsed.trxId ?? ai.trxId,
+            referenceCode: parsed.referenceCode ?? ai.referenceCode,
+            senderMobile: parsed.senderMobile ?? ai.senderMobile,
+          };
+        }
       }
+    }
+
+    // Deterministic fallback: an MFS OTP must never enter the Triangle login
+    // window when the AI classifier is disabled.
+    if (
+      parsed.kind === 'otp' &&
+      ['bkash', 'nagad', 'rocket'].includes(parsed.provider ?? '')
+    ) {
+      parsed = {
+        ...parsed,
+        kind: 'unknown',
+        otpCode: null,
+        otpLike: false,
+        otpReason: 'MFS OTP ignored as upstream OTP',
+        otpCandidates: undefined,
+      };
     }
 
     if (parsed.blocked) {
@@ -321,7 +351,7 @@ export class WebhooksService {
       return { accepted: true, smsId: record.id, kind: parsed.kind, status: 'unknown' };
     }
 
-    return this.handlePayment(tenant.id, record.id, parsed);
+    return this.handlePayment(tenant.id, record.id, parsed, ai);
   }
 
   private async handleOtpMessage(
@@ -561,8 +591,20 @@ export class WebhooksService {
     tenantId: string,
     smsId: string,
     parsed: ParsedSms,
+    ai?: SmsAiClassification | null,
   ) {
     const amountPaisa = parsed.amountPaisa ?? 0;
+    const smsRow = await this.prisma.smsInbound.findUnique({
+      where: { id: smsId },
+      select: { receivedAt: true },
+    });
+    // When the AI is available, a second/confirmation SMS must agree that it
+    // is a payment and, if it states an amount, that the amount is the same.
+    const aiUsable = Boolean(ai && !ai.error && !ai.fallback);
+    const aiPaymentConfirmed = !aiUsable
+      ? true
+      : ai!.isPayment &&
+        (ai!.amountPaisa == null || ai!.amountPaisa === amountPaisa);
     if (amountPaisa <= 0 || !parsed.trxId) {
       await this.prisma.smsInbound.update({
         where: { id: smsId },
@@ -573,9 +615,67 @@ export class WebhooksService {
 
     const existing = await this.prisma.payment.findFirst({
       where: { tenantId, trxId: parsed.trxId },
-      select: { id: true },
+      select: { id: true, status: true, amount: true },
     });
     if (existing) {
+      if (!aiPaymentConfirmed) {
+        await this.prisma.smsInbound.update({
+          where: { id: smsId },
+          data: {
+            status: 'ignored',
+            paymentId: existing.id,
+            error: 'AI verification mismatch',
+          },
+        });
+        return {
+          accepted: true,
+          smsId,
+          status: 'ignored',
+          paymentId: existing.id,
+        };
+      }
+
+      // A second SMS for the same Trx ID can be the confirmation SMS for a
+      // payment that is still pending (e.g. the first SMS was above the
+      // auto-verify cap). Verify it idempotently instead of ignoring it.
+      if (existing.status === 'pending' && Number(existing.amount) === amountPaisa) {
+        const actor = await this.systemActor(tenantId);
+        if (actor) {
+          try {
+            const result = await this.payments.verify(actor, existing.id, {
+              forceQueue: Boolean(parsed.referenceCode),
+            });
+            await this.prisma.smsInbound.update({
+              where: { id: smsId },
+              data: { status: 'verified', paymentId: existing.id, error: null },
+            });
+            return {
+              accepted: true,
+              smsId,
+              status: 'verified',
+              paymentId: existing.id,
+              rechargeQueued: result.rechargeJob?.status === 'queued',
+              rechargeJob: result.rechargeJob,
+            };
+          } catch (error) {
+            await this.prisma.smsInbound.update({
+              where: { id: smsId },
+              data: {
+                status: 'ignored',
+                paymentId: existing.id,
+                error: (error as Error).message,
+              },
+            });
+            return {
+              accepted: true,
+              smsId,
+              status: 'ignored',
+              paymentId: existing.id,
+            };
+          }
+        }
+      }
+
       await this.prisma.smsInbound.update({
         where: { id: smsId },
         data: { status: 'ignored', paymentId: existing.id, error: 'Duplicate Trx ID' },
@@ -608,22 +708,53 @@ export class WebhooksService {
       return { accepted: true, smsId, status: 'unmatched' };
     }
 
-    const payment = await this.prisma.payment.create({
-      data: {
-        tenantId,
-        clientId: client.id,
-        method: parsed.provider ?? 'bkash',
-        provider: parsed.provider ?? 'bkash',
-        accountType: 'merchant',
-        channel: 'sms',
-        amount: amountPaisa,
-        trxId: parsed.trxId,
-        senderNumber: parsed.senderMobile,
-        referenceCode: parsed.referenceCode ?? client.paymentCode ?? client.publicId,
-        paidAt: new Date(),
-        status: 'pending',
-      },
-    });
+    let payment: any;
+    try {
+      payment = await this.prisma.payment.create({
+        data: {
+          tenantId,
+          clientId: client.id,
+          method: parsed.provider ?? 'bkash',
+          provider: parsed.provider ?? 'bkash',
+          accountType: 'merchant',
+          channel: 'sms',
+          amount: amountPaisa,
+          trxId: parsed.trxId,
+          senderNumber: parsed.senderMobile,
+          referenceCode:
+            parsed.referenceCode ?? client.paymentCode ?? client.publicId,
+          gatewayPayload: JSON.stringify({
+            source: 'sms',
+            mfsChannel: parsed.mfsChannel ?? null,
+          }),
+          paidAt: smsRow?.receivedAt ?? new Date(),
+          status: 'pending',
+        },
+      });
+    } catch (error) {
+      // A concurrent webhook may have inserted the same Trx ID first.
+      if ((error as { code?: string })?.code === 'P2002') {
+        const duplicate = await this.prisma.payment.findFirst({
+          where: { tenantId, trxId: parsed.trxId },
+          select: { id: true },
+        });
+        await this.prisma.smsInbound.update({
+          where: { id: smsId },
+          data: {
+            status: 'ignored',
+            paymentId: duplicate?.id ?? null,
+            error: 'Duplicate Trx ID',
+          },
+        });
+        return {
+          accepted: true,
+          smsId,
+          status: 'ignored',
+          paymentId: duplicate?.id,
+        };
+      }
+      throw error;
+    }
 
     const setting = async (key: string, fallback: string) => {
       const row = await this.prisma.setting.findUnique({
@@ -633,17 +764,25 @@ export class WebhooksService {
     };
     const autoVerify = (await setting('sms_auto_verify_enabled', 'true')) === 'true';
     const maxPaisa = Number(await setting('sms_auto_verify_max_paisa', '500000')) || 500000;
+    const smsAutoRecharge =
+      (await setting('sms_auto_recharge_enabled', 'true')) === 'true';
 
     let status = 'pending';
     let rechargeQueued = false;
+    let rechargeJob: any = null;
 
     if (autoVerify && amountPaisa <= maxPaisa) {
       const actor = await this.systemActor(tenantId);
       if (actor) {
         try {
-          const result = await this.payments.verify(actor, payment.id);
+          // A reference match is explicit recharge intent; bypass the
+          // per-client autoRecharge flag (global auto-recharge still applies).
+          const result = await this.payments.verify(actor, payment.id, {
+            forceQueue: smsAutoRecharge && Boolean(parsed.referenceCode),
+          });
           status = 'verified';
-          rechargeQueued = Boolean(result.rechargeJob);
+          rechargeJob = result.rechargeJob;
+          rechargeQueued = result.rechargeJob?.status === 'queued';
         } catch (error) {
           status = 'pending';
           await this.prisma.smsInbound.update({
@@ -656,7 +795,11 @@ export class WebhooksService {
 
     await this.prisma.smsInbound.update({
       where: { id: smsId },
-      data: { status, paymentId: payment.id },
+      data: {
+        status,
+        paymentId: payment.id,
+        ...(status === 'verified' ? { error: null } : {}),
+      },
     });
 
     return {
@@ -668,6 +811,7 @@ export class WebhooksService {
       clientName: client.name,
       amountPaisa,
       rechargeQueued,
+      rechargeJob,
     };
   }
 
@@ -702,29 +846,60 @@ export class WebhooksService {
       }
     }
 
-    const payment = await this.prisma.payment.create({
-      data: {
-        tenantId: actor.tenantId,
-        clientId: client.id,
-        method: sms.provider ?? 'bkash',
-        provider: sms.provider ?? 'bkash',
-        accountType: 'merchant',
-        channel: 'sms',
-        amount: sms.amountPaisa,
-        trxId: sms.trxId,
-        senderNumber: sms.senderMobile,
-        referenceCode: sms.referenceCode ?? client.paymentCode ?? client.publicId,
-        paidAt: sms.receivedAt ?? new Date(),
-        status: 'pending',
-      },
-    });
+    let payment: any;
+    try {
+      payment = await this.prisma.payment.create({
+        data: {
+          tenantId: actor.tenantId,
+          clientId: client.id,
+          method: sms.provider ?? 'bkash',
+          provider: sms.provider ?? 'bkash',
+          accountType: 'merchant',
+          channel: 'sms',
+          amount: sms.amountPaisa,
+          trxId: sms.trxId,
+          senderNumber: sms.senderMobile,
+          referenceCode:
+            sms.referenceCode ?? client.paymentCode ?? client.publicId,
+          gatewayPayload: JSON.stringify({ source: 'sms_manual_match' }),
+          paidAt: sms.receivedAt ?? new Date(),
+          status: 'pending',
+        },
+      });
+    } catch (error) {
+      if ((error as { code?: string })?.code === 'P2002') {
+        const duplicate = await this.prisma.payment.findFirst({
+          where: { tenantId: actor.tenantId, trxId: sms.trxId },
+          select: { id: true },
+        });
+        await this.prisma.smsInbound.update({
+          where: { id: sms.id },
+          data: {
+            status: 'ignored',
+            paymentId: duplicate?.id ?? null,
+            error: 'Duplicate Trx ID',
+          },
+        });
+        return {
+          alreadyMatched: true,
+          paymentId: duplicate?.id,
+        };
+      }
+      throw error;
+    }
 
     let status = 'pending';
     let rechargeQueued = false;
+    let rechargeJob: any = null;
     try {
-      const result = await this.payments.verify(actor, payment.id);
+      // The operator explicitly selected this client: queue the recharge
+      // immediately (the global auto-recharge switch is still respected).
+      const result = await this.payments.verify(actor, payment.id, {
+        forceQueue: true,
+      });
       status = 'verified';
-      rechargeQueued = Boolean(result.rechargeJob);
+      rechargeJob = result.rechargeJob;
+      rechargeQueued = result.rechargeJob?.status === 'queued';
     } catch (error) {
       await this.prisma.smsInbound.update({
         where: { id: sms.id },
@@ -734,7 +909,11 @@ export class WebhooksService {
 
     await this.prisma.smsInbound.update({
       where: { id: sms.id },
-      data: { status, paymentId: payment.id },
+      data: {
+        status,
+        paymentId: payment.id,
+        ...(status === 'verified' ? { error: null } : {}),
+      },
     });
 
     await this.prisma.reconciliationIssue.updateMany({
@@ -755,6 +934,7 @@ export class WebhooksService {
       clientName: client.name,
       status,
       rechargeQueued,
+      rechargeJob,
     };
   }
 

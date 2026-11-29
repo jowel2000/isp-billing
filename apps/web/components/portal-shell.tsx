@@ -5,6 +5,7 @@ import { useI18n } from '@/lib/i18n';
 import { useLiveAuth } from '@/lib/live-auth';
 import { BrandMark } from './brand-mark';
 import { Icon } from './icon';
+import { ImpersonationBanner } from './impersonation-banner';
 import { LanguageSwitcher } from './language-switcher';
 import { ThemeSwitcher } from './theme-switcher';
 
@@ -50,6 +51,7 @@ export function PortalShell({ children }: { children: React.ReactNode }) {
         </div>
       </header>
 
+      <ImpersonationBanner />
       <main className="demo-content">{children}</main>
     </div>
   );

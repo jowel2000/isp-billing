@@ -15,6 +15,7 @@ import {
 import { BrandMark } from './brand-mark';
 import { Icon, IconName } from './icon';
 import { LanguageSwitcher } from './language-switcher';
+import { ImpersonationBanner } from './impersonation-banner';
 import { SyncStatusBar } from './sync-status-bar';
 import { ThemeSwitcher } from './theme-switcher';
 
@@ -336,6 +337,7 @@ export function LiveShell({ children }: { children: React.ReactNode }) {
       </aside>
 
       <div className="demo-main">
+        <ImpersonationBanner />
         <header className="demo-topbar">
           <div className="demo-topbar-left">
             <button className="demo-menu-btn" onClick={() => setOpen(true)} aria-label="Open menu">
