@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ClientFormModal } from '@/components/client-form-modal';
 import { ClientHistoryModal } from '@/components/client-history-modal';
 import { ClientPasswordModal } from '@/components/client-password-modal';
+import { ClientProfileModal } from '@/components/client-profile-modal';
 import { Icon } from '@/components/icon';
 import { useLiveAuth } from '@/lib/live-auth';
 import { beginImpersonation } from '@/lib/impersonation';
@@ -31,7 +32,8 @@ import {
   statusTone,
 } from '@/lib/live-api';
 
-const LIMIT = 10;
+const DEFAULT_LIMIT = 10;
+const PAGE_SIZES = [10, 20, 50, 100];
 const STATUS_TABS = [
   { label: 'All', value: '' },
   { label: 'Active', value: 'active' },
@@ -71,6 +73,8 @@ export default function LiveClientsPage() {
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(DEFAULT_LIMIT);
+  const [pageDraft, setPageDraft] = useState('1');
   const [status, setStatus] = useState('');
   const [areaId, setAreaId] = useState('');
   const [online, setOnline] = useState('');
@@ -92,6 +96,7 @@ export default function LiveClientsPage() {
   const [editing, setEditing] = useState<ApiClient | null>(null);
   const [reveal, setReveal] = useState<RevealState | null>(null);
   const [stats, setStats] = useState<ClientStats | null>(null);
+  const [profileClient, setProfileClient] = useState<ApiClient | null>(null);
   const [historyClient, setHistoryClient] = useState<ApiClient | null>(null);
   const [passwordClient, setPasswordClient] = useState<ApiClient | null>(null);
   const [impersonating, setImpersonating] = useState<string | null>(null);
@@ -118,6 +123,10 @@ export default function LiveClientsPage() {
     }, 300);
     return () => clearTimeout(timer);
   }, [search]);
+
+  useEffect(() => {
+    setPageDraft(String(page));
+  }, [page]);
 
   useEffect(() => {
     Promise.allSettled([
@@ -149,22 +158,24 @@ export default function LiveClientsPage() {
     try {
       const result = await getClients({
         page,
-        limit: LIMIT,
+        limit,
         status: status || undefined,
         areaId: areaId || undefined,
         online: online || undefined,
         search: debouncedSearch || undefined,
       });
+      const nextTotalPages = Math.max(1, result.totalPages);
       setClients(result.data);
       setTotal(result.total);
-      setTotalPages(Math.max(1, result.totalPages));
+      setTotalPages(nextTotalPages);
+      if (page > nextTotalPages) setPage(nextTotalPages);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'ক্লায়েন্ট লিস্ট লোড করা যায়নি');
       setClients([]);
     } finally {
       setLoading(false);
     }
-  }, [page, status, areaId, online, debouncedSearch, reloadKey]);
+  }, [page, limit, status, areaId, online, debouncedSearch, reloadKey]);
 
   useEffect(() => {
     loadClients();
@@ -291,8 +302,19 @@ export default function LiveClientsPage() {
     }
   }
 
-  const start = total === 0 ? 0 : (page - 1) * LIMIT + 1;
-  const end = Math.min(page * LIMIT, total);
+  const start = total === 0 ? 0 : (page - 1) * limit + 1;
+  const end = Math.min(page * limit, total);
+
+  function commitPage() {
+    const parsed = Number(pageDraft);
+    if (!Number.isFinite(parsed) || parsed < 1) {
+      setPageDraft(String(page));
+      return;
+    }
+    const next = Math.min(Math.max(1, Math.trunc(parsed)), totalPages);
+    setPage(next);
+    setPageDraft(String(next));
+  }
 
   return (
     <>
@@ -581,7 +603,14 @@ export default function LiveClientsPage() {
                             <span className="demo-avatar-sm">{initials(client.name)}</span>
                             <div>
                               <div className="client-name-line">
-                                <span className="demo-cell-main">{client.name}</span>
+                                <button
+                                  className="client-name-button"
+                                  type="button"
+                                  onClick={() => setProfileClient(client)}
+                                  title="Client Profile"
+                                >
+                                  {client.name}
+                                </button>
                                 <button
                                   className="demo-btn sm history-btn"
                                   type="button"
@@ -601,7 +630,9 @@ export default function LiveClientsPage() {
                             </div>
                           </div>
                         </td>
-                        <td className="mono">{client.publicId}</td>
+                        <td className="mono" data-no-translate>
+                          {client.publicId}
+                        </td>
                         <td>{client.area?.name ?? '—'}</td>
                         <td>{subscription?.package?.name ?? '—'}</td>
                         <td>
@@ -619,6 +650,13 @@ export default function LiveClientsPage() {
                         <td>{formatDate(subscription?.expireAt)}</td>
                         <td>
                           <div className="live-actions">
+                            <button
+                              className="demo-btn sm"
+                              type="button"
+                              onClick={() => setProfileClient(client)}
+                            >
+                              Profile
+                            </button>
                             {canEdit ? (
                               <button
                                 className="demo-btn sm"
@@ -687,11 +725,29 @@ export default function LiveClientsPage() {
               </table>
             </div>
 
-            <div className="demo-pagination">
+            <div className="demo-pagination clients-pagination">
               <span>
                 Showing {start}–{end} of {total} clients
               </span>
               <div className="demo-pagination-actions">
+                <label className="page-size-control">
+                  <span>Rows</span>
+                  <select
+                    className="demo-select"
+                    value={limit}
+                    onChange={(event) => {
+                      setLimit(Number(event.target.value));
+                      setPage(1);
+                    }}
+                    aria-label="Clients per page"
+                  >
+                    {PAGE_SIZES.map((size) => (
+                      <option key={size} value={size}>
+                        {size}
+                      </option>
+                    ))}
+                  </select>
+                </label>
                 <button
                   className="demo-page-btn"
                   type="button"
@@ -700,8 +756,25 @@ export default function LiveClientsPage() {
                 >
                   Previous
                 </button>
-                <span className="demo-page-btn active">
-                  {page} / {totalPages}
+                <span className="page-jump-control">
+                  <span>Page</span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={pageDraft}
+                    onChange={(event) =>
+                      setPageDraft(event.target.value.replace(/[^0-9]/g, ''))
+                    }
+                    onBlur={commitPage}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') {
+                        event.preventDefault();
+                        event.currentTarget.blur();
+                      }
+                    }}
+                    aria-label="Jump to page"
+                  />
+                  <span>/ {totalPages}</span>
                 </span>
                 <button
                   className="demo-page-btn"
@@ -807,6 +880,42 @@ export default function LiveClientsPage() {
         </div>
       ) : null}
 
+      {profileClient ? (
+        <ClientProfileModal
+          client={profileClient}
+          canEdit={canEdit}
+          canImpersonate={canImpersonate}
+          canRevealPppoe={canRevealPppoe}
+          canRevealNid={canRevealNid}
+          onClose={() => setProfileClient(null)}
+          onEdit={() => {
+            const target = profileClient;
+            setProfileClient(null);
+            openEdit(target);
+          }}
+          onHistory={() => {
+            const target = profileClient;
+            setProfileClient(null);
+            setHistoryClient(target);
+          }}
+          onLogin={() => {
+            const target = profileClient;
+            setProfileClient(null);
+            void onLoginAsClient(target);
+          }}
+          onResetPassword={() => {
+            const target = profileClient;
+            setProfileClient(null);
+            setPasswordClient(target);
+          }}
+          onReveal={(field) => {
+            const target = profileClient;
+            setProfileClient(null);
+            void openReveal(target, field);
+          }}
+        />
+      ) : null}
+
       {historyClient ? (
         <ClientHistoryModal
           client={historyClient}
@@ -819,7 +928,6 @@ export default function LiveClientsPage() {
           client={passwordClient}
           onClose={() => setPasswordClient(null)}
           onSaved={(message) => {
-            setPasswordClient(null);
             setToast({ message });
           }}
         />

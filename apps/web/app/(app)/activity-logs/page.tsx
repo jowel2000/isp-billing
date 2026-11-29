@@ -12,6 +12,7 @@ import {
 } from '@/lib/live-api';
 
 type Tab = 'client' | 'user' | 'audit';
+const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
 
 export default function ActivityLogsPage() {
   const { user } = useLiveAuth();
@@ -22,6 +23,9 @@ export default function ActivityLogsPage() {
   const [totalPages, setTotalPages] = useState(1);
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
+  const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [letter, setLetter] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [selected, setSelected] = useState<AuditLogEntry | null>(null);
@@ -44,6 +48,14 @@ export default function ActivityLogsPage() {
     }
   }, [tabs, tab]);
 
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search.trim());
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [search]);
+
   const load = useCallback(async () => {
     if (!tabs.length) {
       setLoading(false);
@@ -56,18 +68,27 @@ export default function ActivityLogsPage() {
     const toIso = to ? new Date(`${to}T23:59:59`).toISOString() : undefined;
 
     try {
+      const filters = {
+        page,
+        limit: 20,
+        search: debouncedSearch || undefined,
+        letter: letter || undefined,
+        from: fromIso,
+        to: toIso,
+      };
+
       if (tab === 'client') {
-        const result = await getClientLogins({ page, limit: 20, from: fromIso, to: toIso });
+        const result = await getClientLogins(filters);
         setRows(result.data);
         setTotal(result.total);
         setTotalPages(Math.max(1, result.totalPages));
       } else if (tab === 'user') {
-        const result = await getUserLogins({ page, limit: 20, from: fromIso, to: toIso });
+        const result = await getUserLogins(filters);
         setRows(result.data);
         setTotal(result.total);
         setTotalPages(Math.max(1, result.totalPages));
       } else {
-        const result = await getAuditLogs({ page, limit: 20, from: fromIso, to: toIso });
+        const result = await getAuditLogs(filters);
         setRows(result.data);
         setTotal(result.total);
         setTotalPages(Math.max(1, result.totalPages));
@@ -78,7 +99,7 @@ export default function ActivityLogsPage() {
     } finally {
       setLoading(false);
     }
-  }, [tab, page, from, to, tabs.length]);
+  }, [tab, page, from, to, debouncedSearch, letter, tabs.length]);
 
   useEffect(() => {
     load();
@@ -115,6 +136,15 @@ export default function ActivityLogsPage() {
       <article className="demo-card">
         <div className="demo-card-head">
           <div className="demo-toolbar">
+            <div className="demo-search-input log-search-input">
+              <Icon name="search" size={15} />
+              <input
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Client name, ID বা login ID…"
+                aria-label="Search logs by client or login ID"
+              />
+            </div>
             <div className="live-field" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
               <label htmlFor="log-from" style={{ fontSize: '0.65rem' }}>
                 From
@@ -145,13 +175,15 @@ export default function ActivityLogsPage() {
                 style={{ padding: '6px 8px' }}
               />
             </div>
-            {from || to ? (
+            {from || to || search || letter ? (
               <button
                 className="demo-btn ghost"
                 type="button"
                 onClick={() => {
                   setFrom('');
                   setTo('');
+                  setSearch('');
+                  setLetter('');
                   setPage(1);
                 }}
               >
@@ -176,6 +208,33 @@ export default function ActivityLogsPage() {
               </button>
             ))}
           </div>
+        </div>
+
+        <div className="letter-filter-bar" aria-label="Filter by first letter">
+          <span className="letter-filter-label">A–Z</span>
+          <button
+            className={`letter-chip ${!letter ? 'active' : ''}`}
+            type="button"
+            onClick={() => {
+              setLetter('');
+              setPage(1);
+            }}
+          >
+            All
+          </button>
+          {LETTERS.map((item) => (
+            <button
+              key={item}
+              className={`letter-chip ${letter === item ? 'active' : ''}`}
+              type="button"
+              onClick={() => {
+                setLetter(item);
+                setPage(1);
+              }}
+            >
+              {item}
+            </button>
+          ))}
         </div>
 
         {loading ? (
@@ -250,6 +309,7 @@ export default function ActivityLogsPage() {
                 <thead>
                   <tr>
                     <th>Time</th>
+                    {tab === 'client' ? <th>Client</th> : null}
                     <th>Login ID</th>
                     <th>Role</th>
                     <th>IP</th>
@@ -261,7 +321,19 @@ export default function ActivityLogsPage() {
                   {(rows as UserLoginLog[]).map((entry) => (
                     <tr key={entry.id}>
                       <td>{formatDateTime(entry.createdAt)}</td>
-                      <td className="mono">{entry.loginId}</td>
+                      {tab === 'client' ? (
+                        <td>
+                          <span className="demo-cell-main">
+                            {entry.client?.name ?? '—'}
+                          </span>
+                          <span className="demo-cell-sub" data-no-translate>
+                            {entry.client?.publicId ?? entry.clientId ?? '—'}
+                          </span>
+                        </td>
+                      ) : null}
+                      <td className="mono" data-no-translate>
+                        {entry.loginId}
+                      </td>
                       <td>
                         <span className="demo-badge gray">{entry.role ?? 'unknown'}</span>
                       </td>

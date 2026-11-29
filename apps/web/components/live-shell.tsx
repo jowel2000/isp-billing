@@ -16,6 +16,7 @@ import { BrandMark } from './brand-mark';
 import { Icon, IconName } from './icon';
 import { LanguageSwitcher } from './language-switcher';
 import { ImpersonationBanner } from './impersonation-banner';
+import { SessionSwitcher } from './session-switcher';
 import { SyncStatusBar } from './sync-status-bar';
 import { ThemeSwitcher } from './theme-switcher';
 
@@ -358,6 +359,7 @@ export function LiveShell({ children }: { children: React.ReactNode }) {
           <div className="demo-top-actions">
             <ThemeSwitcher />
             <LanguageSwitcher />
+            <SessionSwitcher />
             <span className="live-chip">{t('app.liveData')}</span>
             {canRefresh ? (
               cooldownSeconds > 0 ? (

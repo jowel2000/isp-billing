@@ -1,68 +1,92 @@
 'use client';
 
-import { getAccessToken, getRefreshToken, storeTokens } from './api';
 import type { ImpersonationResult } from './live-api';
+import {
+  getActiveSession,
+  getActiveImpersonation,
+  getImpersonationForSlot,
+  listSessions,
+  removeImpersonationForSlot,
+  setActiveSession,
+  setImpersonation,
+  storeSession,
+  type ImpersonationEntry,
+  type ImpersonationState,
+} from './session-store';
 
-const KEY = 'isp_impersonation';
-
-export interface ImpersonationState {
-  accessToken: string;
-  refreshToken: string | null;
-  actorName: string;
-  actorRole: string;
-  targetName: string;
-  targetRole: string;
-  returnTo: string;
-}
+export type { ImpersonationState };
 
 /**
- * Swaps the current admin tokens for a short-lived impersonation token while
- * keeping the original tokens in sessionStorage for the "Back to Admin" action.
+ * Login-as creates a separate session slot and opens it in a new tab. The
+ * current tab's session is untouched, so Super Admin can stay signed in while
+ * Admin/Staff/Client sessions run side by side.
  */
 export function beginImpersonation(result: ImpersonationResult) {
-  const accessToken = getAccessToken();
-  if (!accessToken) {
+  const previous = getActiveSession();
+  if (!previous) {
     throw new Error('No active admin session');
   }
 
-  const state: ImpersonationState = {
-    accessToken,
-    refreshToken: getRefreshToken(),
+  const target = storeSession({
+    accessToken: result.accessToken,
+    refreshToken: result.refreshToken,
+    user: result.user,
+    setActive: false,
+  });
+
+  const entry: ImpersonationEntry = {
+    previousSlotId: previous.id,
     actorName: result.impersonatedBy.name,
     actorRole: result.impersonatedBy.role,
     targetName: result.user.name,
     targetRole: result.user.role,
     returnTo: `${window.location.pathname}${window.location.search}`,
   };
+  setImpersonation(target.id, entry);
 
-  localStorage.setItem(KEY, JSON.stringify(state));
-  storeTokens(result.accessToken, result.refreshToken);
-  window.location.href = result.user.role === 'client' ? '/portal' : '/dashboard';
+  const path = result.user.role === 'client' ? '/portal' : '/dashboard';
+  const url = `${path}?session=${encodeURIComponent(target.id)}`;
+  const opened = window.open(url, '_blank');
+  if (opened) {
+    opened.opener = null;
+    return;
+  }
+
+  // Popup blocked: switch this tab to the new slot instead.
+  setActiveSession(target.id);
+  window.location.href = url;
 }
 
 export function getImpersonation(): ImpersonationState | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const raw = localStorage.getItem(KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as ImpersonationState;
-    if (!parsed?.accessToken || !parsed?.targetName) return null;
-    return parsed;
-  } catch {
-    return null;
-  }
+  return getActiveImpersonation();
 }
 
+/** Back to the admin slot that initiated this Login-as session. */
 export function endImpersonation() {
   const state = getImpersonation();
   if (!state) return;
-  storeTokens(state.accessToken, state.refreshToken ?? '');
-  localStorage.removeItem(KEY);
-  window.location.href = state.returnTo || '/dashboard';
+
+  removeImpersonationForSlot(state.targetSlotId);
+  const previous = listSessions().find(
+    (slot) => slot.id === state.previousSlotId,
+  );
+
+  if (previous && setActiveSession(previous.id)) {
+    window.location.href =
+      previous.user.role === 'client'
+        ? '/portal'
+        : state.returnTo || '/dashboard';
+    return;
+  }
+
+  window.location.href = '/login';
 }
 
+/** Remove the impersonation banner entry for the active slot (logout). */
 export function clearImpersonation() {
-  if (typeof window !== 'undefined') {
-    localStorage.removeItem(KEY);
+  const active = getActiveSession();
+  if (!active) return;
+  if (getImpersonationForSlot(active.id)) {
+    removeImpersonationForSlot(active.id);
   }
 }

@@ -543,6 +543,12 @@ export interface UserLoginLog {
   userAgent: string | null;
   success: boolean;
   createdAt: string;
+  client?: {
+    id: string;
+    name: string;
+    publicId: string;
+    paymentCode: string | null;
+  } | null;
 }
 
 export interface AuditLogEntry {
@@ -762,6 +768,8 @@ export function getClientLogins(params: {
   page?: number;
   limit?: number;
   clientId?: string;
+  search?: string;
+  letter?: string;
   from?: string;
   to?: string;
 } = {}) {
@@ -777,6 +785,8 @@ export function getUserLogins(params: {
   limit?: number;
   role?: string;
   userId?: string;
+  search?: string;
+  letter?: string;
   from?: string;
   to?: string;
 } = {}) {
@@ -863,6 +873,8 @@ export function getAuditLogs(params: {
   actorId?: string;
   module?: string;
   entityType?: string;
+  search?: string;
+  letter?: string;
   from?: string;
   to?: string;
 } = {}) {

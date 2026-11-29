@@ -13,8 +13,8 @@ import {
   forgotPasswordVerify,
   getAccessToken,
   login,
-  storeTokens,
 } from '@/lib/api';
+import { storeSession } from '@/lib/session-store';
 import { useBranding } from '@/lib/branding';
 import { useI18n } from '@/lib/i18n';
 import { clearImpersonation } from '@/lib/impersonation';
@@ -57,11 +57,16 @@ export default function LoginPage() {
       setLoginId(saved);
       setRemember(true);
     }
-    const token = getAccessToken();
-    if (token) {
-      fetchMe(token)
-        .then((me) => router.replace(me.role === 'client' ? '/portal' : '/dashboard'))
-        .catch(() => undefined);
+    // ?add=1 is used by the session switcher to add another account without
+    // redirecting away because a session already exists in this browser.
+    const addingAccount = new URLSearchParams(window.location.search).get('add') === '1';
+    if (!addingAccount) {
+      const token = getAccessToken();
+      if (token) {
+        fetchMe(token)
+          .then((me) => router.replace(me.role === 'client' ? '/portal' : '/dashboard'))
+          .catch(() => undefined);
+      }
     }
   }, [router]);
 
@@ -74,7 +79,13 @@ export default function LoginPage() {
     try {
       const result = await login(loginId, password);
       clearImpersonation();
-      storeTokens(result.accessToken, result.refreshToken);
+      storeSession({
+        accessToken: result.accessToken,
+        refreshToken: result.refreshToken,
+        user: result.user,
+        loginId,
+        setActive: true,
+      });
       if (remember) {
         localStorage.setItem(REMEMBER_KEY, loginId);
       } else {

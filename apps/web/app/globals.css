@@ -103,7 +103,8 @@ button {
 
 .brand-panel {
   position: relative;
-  padding: clamp(32px, 5vw, 72px);
+  padding: clamp(16px, 2.4vw, 40px) clamp(32px, 5vw, 72px)
+    clamp(32px, 5vw, 72px);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -836,8 +837,8 @@ button {
   .brand-panel {
     border-right: 0;
     border-bottom: 1px solid var(--line);
-    padding: 30px 24px;
-    gap: 26px;
+    padding: 14px 24px 26px;
+    gap: 22px;
   }
 
   .brand-visual {

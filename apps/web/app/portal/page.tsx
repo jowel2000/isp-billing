@@ -115,11 +115,24 @@ export default function ClientPortalPage() {
     }
   }
 
+  async function copyNumber(number: string) {
+    try {
+      await navigator.clipboard.writeText(number);
+      setToast({ message: `${number} কপি হয়েছে` });
+    } catch {
+      setToast({ message: 'কপি করা যায়নি', error: true });
+    }
+  }
+
   const client = summary?.client;
   const subscription = client?.subscriptions?.[0];
   const totalDue = summary?.totalDuePaisa ?? 0;
   const accounts = (methods?.accounts ?? []) as PortalPaymentAccount[];
   const available = accounts.length > 0;
+  const selectedPaymentAccount = accounts.find(
+    (account) =>
+      `${account.provider}:${account.accountType}` === selectedAccount,
+  );
 
   return (
     <>
@@ -127,7 +140,7 @@ export default function ClientPortalPage() {
         <div>
           <h2>আমার অ্যাকাউন্ট</h2>
           <p className="demo-page-sub">
-            Due, invoice ও bKash পেমেন্ট — {user?.name ?? 'Client'}
+            Due, invoice ও payment — {user?.name ?? 'Client'}
           </p>
         </div>
         <div className="demo-actions">
@@ -222,49 +235,81 @@ export default function ClientPortalPage() {
               <article className="demo-card">
                 <div className="demo-card-head">
                   <div>
-                    <h3>bKash পেমেন্ট</h3>
-                    <p>{available ? 'Merchant number' : 'এখনো চালু হয়নি'}</p>
+                    <h3>Payment Methods</h3>
+                    <p>
+                      {available
+                        ? 'Active Mobile Banking numbers'
+                        : 'এখনো কোনো নম্বর চালু হয়নি'}
+                    </p>
                   </div>
                   <span className={`demo-badge ${available ? 'green' : 'gray'}`}>
                     {available ? 'Active' : 'Inactive'}
                   </span>
                 </div>
+
                 {available ? (
                   <>
-                    <div style={{ display: 'grid', gap: 8 }}>
+                    <div className="portal-pay-guide">
+                      <strong>কীভাবে পেমেন্ট করবেন</strong>
+                      <ol>
+                        <li>নিচের active নম্বরে Send Money / Merchant Payment করুন।</li>
+                        <li>Reference হিসেবে আপনার ৪-ডিজিট ID দিন।</li>
+                        <li>Pay বাটনে TrxID ও sender number submit করুন।</li>
+                        <li>Admin verify করলে invoice paid হবে / auto-recharge চলবে।</li>
+                      </ol>
+                    </div>
+
+                    <div className="portal-account-list">
                       {accounts.map((account) => (
                         <div
+                          className="portal-account-card"
                           key={`${account.provider}:${account.accountType}`}
-                          style={{
-                            padding: '8px 10px',
-                            border: '1px solid #e6eaf2',
-                            borderRadius: 9,
-                            background: '#fbfcff',
-                          }}
                         >
-                          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                            <strong style={{ fontSize: '0.7rem', textTransform: 'capitalize' }}>
-                              {account.provider} · {account.accountType}
-                            </strong>
-                            <span className="mono" style={{ fontSize: '0.7rem' }}>
-                              {account.number}
-                            </span>
+                          <div className="portal-account-top">
+                            <div>
+                              <strong>
+                                {account.provider.toUpperCase()} ·{' '}
+                                {account.accountType === 'merchant'
+                                  ? 'Merchant'
+                                  : 'Personal'}
+                              </strong>
+                              {account.label ? (
+                                <small>{account.label}</small>
+                              ) : null}
+                            </div>
+                            <div className="portal-account-number">
+                              <span className="mono" data-no-translate>
+                                {account.number}
+                              </span>
+                              <button
+                                className="demo-btn ghost sm"
+                                type="button"
+                                onClick={() => void copyNumber(account.number)}
+                              >
+                                Copy
+                              </button>
+                            </div>
                           </div>
                           {account.instructions ? (
-                            <small style={{ color: '#94a3b8', fontSize: '0.6rem' }}>
+                            <small className="portal-account-note">
                               {account.instructions}
                             </small>
                           ) : null}
                         </div>
                       ))}
                     </div>
+
                     <div className="demo-note" style={{ marginTop: 10 }}>
-                      Reference: <strong>{client.paymentCode ?? client.publicId}</strong>
+                      আপনার Reference:{' '}
+                      <strong data-no-translate>
+                        {client.paymentCode ?? client.publicId}
+                      </strong>{' '}
+                      — পেমেন্টের সময় এই নম্বরটি ব্যবহার করুন।
                     </div>
                   </>
                 ) : (
                   <p style={{ margin: 0, color: '#64748b', fontSize: '0.7rem' }}>
-                    অ্যাডমিন এখনো bKash merchant number সেট করেনি।
+                    অ্যাডমিন এখনো কোনো active bKash / Nagad / Rocket নম্বর সেট করেননি।
                   </p>
                 )}
               </article>
@@ -396,7 +441,7 @@ export default function ClientPortalPage() {
           >
             <div className="live-modal-head">
               <div>
-                <h3>bKash পেমেন্ট</h3>
+                <h3>Payment Submit</h3>
                 <p>{payInvoice.number} · Due {formatPaisa(payInvoice.dueAmount)}</p>
               </div>
               <button
@@ -426,6 +471,31 @@ export default function ClientPortalPage() {
                   ))}
                 </select>
               </div>
+              {selectedPaymentAccount ? (
+                <div className="live-field full">
+                  <label>Selected Number</label>
+                  <div className="portal-selected-number">
+                    <strong className="mono" data-no-translate>
+                      {selectedPaymentAccount.number}
+                    </strong>
+                    <span>
+                      {selectedPaymentAccount.provider.toUpperCase()} ·{' '}
+                      {selectedPaymentAccount.accountType}
+                    </span>
+                    <button
+                      className="demo-btn ghost sm"
+                      type="button"
+                      onClick={() => void copyNumber(selectedPaymentAccount.number)}
+                    >
+                      Copy
+                    </button>
+                  </div>
+                  {selectedPaymentAccount.instructions ? (
+                    <small>{selectedPaymentAccount.instructions}</small>
+                  ) : null}
+                </div>
+              ) : null}
+
               <div className="live-field full">
                 <label htmlFor="portal-reference">Reference (আপনার ৪-ডিজিট User ID)</label>
                 <input

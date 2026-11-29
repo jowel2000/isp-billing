@@ -5,7 +5,9 @@ import {
   IsInt,
   IsOptional,
   IsString,
+  Matches,
   Max,
+  MaxLength,
   Min,
 } from 'class-validator';
 
@@ -54,4 +56,16 @@ export class LogQueryDto {
   @IsOptional()
   @IsString()
   entityType?: string;
+
+  /** Client name, Client ID, payment code, PPPoE username or login ID. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  search?: string;
+
+  /** Single A-Z letter for starts-with filtering. */
+  @IsOptional()
+  @IsString()
+  @Matches(/^[A-Za-z]$/)
+  letter?: string;
 }

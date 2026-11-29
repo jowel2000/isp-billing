@@ -11,13 +11,18 @@ import {
 } from 'react';
 import type { AuthUser } from './api';
 import {
-  clearTokens,
   fetchMe,
   getAccessToken,
+  getRefreshToken,
   logout as apiLogout,
   refreshSession,
 } from './api';
 import { clearImpersonation } from './impersonation';
+import {
+  consumeSessionParam,
+  getActiveSession,
+  storeSession,
+} from './session-store';
 
 interface LiveAuthState {
   user: AuthUser | null;
@@ -41,6 +46,9 @@ export function LiveAuthProvider({ children }: { children: React.ReactNode }) {
     setError('');
 
     try {
+      // New tabs opened via Login/Impersonation carry ?session=<slotId>.
+      consumeSessionParam();
+
       let token = getAccessToken();
 
       if (!token) {
@@ -56,10 +64,17 @@ export function LiveAuthProvider({ children }: { children: React.ReactNode }) {
       try {
         const me = await fetchMe(token);
         setUser(me);
+        const active = getActiveSession();
+        storeSession({
+          accessToken: token,
+          refreshToken: getRefreshToken() ?? active?.refreshToken ?? '',
+          user: me,
+          loginId: active?.loginId ?? null,
+          setActive: true,
+        });
       } catch {
         const refreshed = await refreshSession();
         if (!refreshed) {
-          clearTokens();
           router.replace('/login');
           return;
         }
@@ -90,7 +105,9 @@ export function LiveAuthProvider({ children }: { children: React.ReactNode }) {
     clearImpersonation();
     await apiLogout();
     setUser(null);
-    router.replace('/login');
+    // Keep other account slots intact; ?add=1 prevents the login page from
+    // auto-redirecting into one of the remaining slots.
+    router.replace('/login?add=1');
   }, [router]);
 
   const value = useMemo(

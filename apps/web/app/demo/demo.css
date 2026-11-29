@@ -40,6 +40,26 @@
     linear-gradient(180deg, var(--d-sidebar-2), var(--d-sidebar));
   color: #cbd5e1;
   border-right: 1px solid rgba(255, 255, 255, 0.06);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.12) transparent;
+  overscroll-behavior: contain;
+}
+
+.demo-sidebar::-webkit-scrollbar {
+  width: 4px;
+}
+
+.demo-sidebar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.demo-sidebar::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+}
+
+.demo-sidebar:hover::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.28);
 }
 
 .demo-brand {

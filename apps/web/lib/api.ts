@@ -1,3 +1,13 @@
+import {
+  clearAllSessions,
+  getActiveSession,
+  getLegacyAccessToken,
+  getLegacyRefreshToken,
+  removeActiveSession,
+  storeSession,
+  updateActiveTokens,
+} from './session-store';
+
 export const API_URL =
   process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api/v1';
 
@@ -21,25 +31,20 @@ export interface LoginResponse {
   user: AuthUser;
 }
 
-const ACCESS_KEY = 'isp_access_token';
-const REFRESH_KEY = 'isp_refresh_token';
-
 export function storeTokens(accessToken: string, refreshToken: string) {
-  localStorage.setItem(ACCESS_KEY, accessToken);
-  localStorage.setItem(REFRESH_KEY, refreshToken);
+  updateActiveTokens(accessToken, refreshToken);
 }
 
 export function clearTokens() {
-  localStorage.removeItem(ACCESS_KEY);
-  localStorage.removeItem(REFRESH_KEY);
+  clearAllSessions();
 }
 
 export function getAccessToken(): string | null {
-  return localStorage.getItem(ACCESS_KEY);
+  return getActiveSession()?.accessToken ?? getLegacyAccessToken();
 }
 
 export function getRefreshToken(): string | null {
-  return localStorage.getItem(REFRESH_KEY);
+  return getActiveSession()?.refreshToken ?? getLegacyRefreshToken();
 }
 
 async function request<T>(path: string, init: RequestInit = {}, token?: string | null): Promise<T> {
@@ -111,24 +116,50 @@ export async function fetchMe(token: string): Promise<AuthUser> {
 }
 
 export async function refreshSession(): Promise<LoginResponse | null> {
-  const refreshToken = getRefreshToken();
-  if (!refreshToken) return null;
+  const active = getActiveSession();
+  const refreshToken = active?.refreshToken ?? getLegacyRefreshToken();
+  if (!refreshToken) {
+    if (active) removeActiveSession();
+    else clearTokens();
+    return null;
+  }
 
   try {
     const result = await request<LoginResponse>('/auth/refresh', {
       method: 'POST',
       body: JSON.stringify({ refreshToken }),
     });
-    storeTokens(result.accessToken, result.refreshToken);
+    storeSession({
+      accessToken: result.accessToken,
+      refreshToken: result.refreshToken,
+      user: result.user,
+      loginId: active?.loginId ?? null,
+      setActive: true,
+    });
     return result;
   } catch {
-    clearTokens();
+    // Only invalidate the session that failed; other slots stay signed in.
+    if (active) removeActiveSession();
+    else clearTokens();
     return null;
   }
 }
 
+export async function revokeRefreshToken(refreshToken: string): Promise<void> {
+  if (!refreshToken) return;
+  try {
+    await request('/auth/logout', {
+      method: 'POST',
+      body: JSON.stringify({ refreshToken }),
+    });
+  } catch {
+    // Best-effort revocation; local slot removal still proceeds.
+  }
+}
+
 export async function logout(): Promise<void> {
-  const refreshToken = getRefreshToken();
+  const active = getActiveSession();
+  const refreshToken = active?.refreshToken ?? getLegacyRefreshToken();
   if (refreshToken) {
     try {
       await request('/auth/logout', {
@@ -139,5 +170,6 @@ export async function logout(): Promise<void> {
       // Ignore network errors on logout.
     }
   }
-  clearTokens();
+  if (active) removeActiveSession();
+  else clearTokens();
 }

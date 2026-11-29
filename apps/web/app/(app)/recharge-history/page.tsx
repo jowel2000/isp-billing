@@ -1,15 +1,15 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { ClientSearchSelect } from '@/components/client-search-select';
 import { Icon } from '@/components/icon';
 import { useLiveAuth } from '@/lib/live-auth';
-import type { ApiClient, LedgerEntryRecord, RechargeJobRecord } from '@/lib/live-api';
+import type { LedgerEntryRecord, RechargeJobRecord } from '@/lib/live-api';
 import {
   displayStatus,
   formatDate,
   formatDateTime,
   formatPaisa,
-  getClients,
   getLedgerHistory,
   getRechargeHistory,
   statusTone,
@@ -28,7 +28,6 @@ const STATUS_TABS = [
 export default function RechargeHistoryPage() {
   const { user } = useLiveAuth();
   const [tab, setTab] = useState<Tab>('recharge');
-  const [clients, setClients] = useState<ApiClient[]>([]);
   const [clientId, setClientId] = useState('');
   const [status, setStatus] = useState('');
   const [from, setFrom] = useState('');
@@ -42,12 +41,6 @@ export default function RechargeHistoryPage() {
 
   const canRecharge = user?.permissions.includes('reports.recharge') ?? false;
   const canLedger = user?.permissions.includes('reports.ledger') ?? false;
-
-  useEffect(() => {
-    getClients({ limit: 100 })
-      .then((result) => setClients(result.data))
-      .catch(() => setClients([]));
-  }, []);
 
   const load = useCallback(async () => {
     if (!canRecharge && !canLedger) {
@@ -177,22 +170,13 @@ export default function RechargeHistoryPage() {
       <article className="demo-card">
         <div className="demo-card-head">
           <div className="demo-toolbar">
-            <select
-              className="demo-select"
+            <ClientSearchSelect
               value={clientId}
-              onChange={(event) => {
-                setClientId(event.target.value);
+              onChange={(client) => {
+                setClientId(client?.id ?? '');
                 setPage(1);
               }}
-              aria-label="Client filter"
-            >
-              <option value="">সব ক্লায়েন্ট</option>
-              {clients.map((client) => (
-                <option key={client.id} value={client.id}>
-                  {client.name} · {client.paymentCode ?? client.publicId}
-                </option>
-              ))}
-            </select>
+            />
 
             <div className="live-field" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
               <label htmlFor="hist-from" style={{ fontSize: '0.65rem' }}>

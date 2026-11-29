@@ -701,11 +701,62 @@ html[data-theme='dark'] .ai-global-link {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 .password-visible-row input {
-  flex: 1;
+  flex: 1 1 160px;
   min-width: 0;
+}
+
+.password-current-note {
+  margin-bottom: 12px;
+}
+
+.password-success {
+  display: grid;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid #a7f3d0;
+  border-radius: 12px;
+  background: #ecfdf5;
+  color: #065f46;
+}
+
+.password-success strong {
+  font-size: 0.8rem;
+}
+
+.password-success p {
+  margin: 0;
+  font-size: 0.7rem;
+}
+
+.password-success small {
+  color: #047857;
+  font-size: 0.65rem;
+  line-height: 1.5;
+}
+
+.password-success .password-visible-row input {
+  background: #fff;
+  color: #0f172a;
+  border-color: #a7f3d0;
+}
+
+html[data-theme='dark'] .password-success {
+  background: rgba(16, 185, 129, 0.1);
+  border-color: rgba(16, 185, 129, 0.35);
+  color: #a7f3d0;
+}
+
+html[data-theme='dark'] .password-success small {
+  color: #6ee7b7;
+}
+
+html[data-theme='dark'] .password-success .password-visible-row input {
+  background: var(--d-card);
+  color: var(--d-text);
 }
 
 /* ---- Impersonation banner --------------------------------------------- */
@@ -863,6 +914,713 @@ html[data-theme='dark'] .upstream-balance-value {
   .upstream-balance-card .demo-card-head {
     flex-wrap: wrap;
     gap: 8px;
+  }
+}
+
+/* ---- Client pagination controls --------------------------------------- */
+
+.clients-pagination {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.page-size-control,
+.page-jump-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #64748b;
+  font-size: 0.68rem;
+}
+
+.page-size-control .demo-select {
+  height: 32px;
+  min-width: 62px;
+  padding: 0 8px;
+}
+
+.page-jump-control input {
+  width: 48px;
+  height: 32px;
+  padding: 0 6px;
+  border: 1px solid var(--d-line);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--d-text);
+  font-size: 0.72rem;
+  text-align: center;
+  outline: none;
+}
+
+.page-jump-control input:focus {
+  border-color: #f59e0b;
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.12);
+}
+
+html[data-theme='dark'] .page-jump-control input {
+  background: var(--d-card);
+  color: var(--d-text);
+}
+
+/* ---- Mobile banking split cards --------------------------------------- */
+
+.mobile-banking-section {
+  margin-bottom: 16px;
+}
+
+.mobile-banking-section .mobile-banking-card:nth-child(3) {
+  grid-column: 1 / -1;
+}
+
+.mobile-banking-card {
+  border-color: rgba(245, 158, 11, 0.2);
+}
+
+.mb-provider-toggle,
+.mb-active-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #64748b;
+  font-size: 0.68rem;
+}
+
+.mb-provider-toggle input,
+.mb-active-row input {
+  width: 17px;
+  height: 17px;
+  accent-color: #f59e0b;
+}
+
+.mb-active-row {
+  margin-bottom: 12px;
+  padding: 8px 10px;
+  border: 1px solid #e6eaf2;
+  border-radius: 9px;
+  background: #fbfcff;
+}
+
+.mobile-banking-card .live-form-actions {
+  margin-top: 12px;
+}
+
+/* ---- Client portal payment methods ------------------------------------ */
+
+.portal-pay-guide {
+  margin-bottom: 12px;
+  padding: 11px 13px;
+  border: 1px solid #fde3b4;
+  border-radius: 11px;
+  background: #fffbf0;
+  color: #7c4a03;
+  font-size: 0.68rem;
+  line-height: 1.55;
+}
+
+.portal-pay-guide ol {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+.portal-account-list {
+  display: grid;
+  gap: 8px;
+}
+
+.portal-account-card {
+  padding: 10px 11px;
+  border: 1px solid #e6eaf2;
+  border-radius: 10px;
+  background: #fbfcff;
+}
+
+.portal-account-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.portal-account-top strong {
+  display: block;
+  font-size: 0.72rem;
+}
+
+.portal-account-top small {
+  display: block;
+  margin-top: 2px;
+  color: #94a3b8;
+  font-size: 0.62rem;
+}
+
+.portal-account-number {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.75rem;
+}
+
+.portal-account-note {
+  display: block;
+  margin-top: 6px;
+  color: #94a3b8;
+  font-size: 0.62rem;
+}
+
+.portal-selected-number {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border: 1px solid #e6eaf2;
+  border-radius: 9px;
+  background: #fbfcff;
+  font-size: 0.72rem;
+}
+
+html[data-theme='dark'] .mb-active-row,
+html[data-theme='dark'] .portal-account-card,
+html[data-theme='dark'] .portal-selected-number {
+  background: var(--d-card);
+  border-color: var(--d-line);
+}
+
+html[data-theme='dark'] .portal-pay-guide {
+  background: rgba(245, 158, 11, 0.1);
+  border-color: rgba(245, 158, 11, 0.35);
+  color: #fcd34d;
+}
+
+/* ---- Client profile drawer ------------------------------------------- */
+
+.client-name-button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 650;
+  text-align: left;
+  cursor: pointer;
+}
+
+.client-name-button:hover {
+  color: #b45309;
+  text-decoration: underline;
+}
+
+.client-profile-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.client-profile-title h3 {
+  margin: 0;
+}
+
+.client-profile-title p {
+  margin: 3px 0 0;
+}
+
+.client-profile-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.profile-section {
+  padding: 12px 13px;
+  border: 1px solid #e6eaf2;
+  border-radius: 12px;
+  background: #fbfcff;
+}
+
+.profile-section h4 {
+  margin: 0 0 8px;
+  color: #b45309;
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.profile-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 0;
+  border-bottom: 1px solid #eef2f7;
+  font-size: 0.69rem;
+}
+
+.profile-row:last-child {
+  border-bottom: 0;
+}
+
+.profile-label {
+  flex: none;
+  color: #94a3b8;
+}
+
+.profile-value {
+  min-width: 0;
+  text-align: right;
+  word-break: break-word;
+}
+
+.profile-actions {
+  flex-wrap: wrap;
+}
+
+html[data-theme='dark'] .profile-section {
+  background: var(--d-card);
+  border-color: var(--d-line);
+}
+
+html[data-theme='dark'] .profile-row {
+  border-bottom-color: var(--d-line);
+}
+
+/* ---- Multi-session switcher ------------------------------------------- */
+
+.session-switcher {
+  /* Keep the dropdown anchored to the topbar (not the trigger), otherwise it
+     is clipped on the left on narrow phones. */
+  position: static;
+}
+
+.session-switcher-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 34px;
+  padding: 0 8px;
+  border: 1px solid var(--d-line);
+  border-radius: 9px;
+  background: #fff;
+  color: #64748b;
+  cursor: pointer;
+}
+
+.session-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #f59e0b;
+  color: #211503;
+  font-size: 0.56rem;
+  font-weight: 800;
+}
+
+.session-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: clamp(14px, 3vw, 32px);
+  z-index: 95;
+  width: min(310px, calc(100vw - 28px));
+  padding: 8px;
+  border: 1px solid var(--d-line);
+  border-radius: 13px;
+  background: #fff;
+  box-shadow: 0 20px 60px rgba(15, 23, 42, 0.2);
+}
+
+.session-menu-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 6px 8px;
+  border-bottom: 1px solid #eef2f7;
+  font-size: 0.68rem;
+}
+
+.session-menu-head span {
+  color: #94a3b8;
+  font-size: 0.6rem;
+}
+
+.session-menu-list {
+  display: grid;
+  gap: 3px;
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 4px 0;
+}
+
+.session-item {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 9px;
+}
+
+.session-item.active {
+  background: #fff7e6;
+}
+
+.session-main {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.session-avatar {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #fbbf24, #f97316);
+  color: #241503;
+  font-size: 0.62rem;
+  font-weight: 800;
+}
+
+.session-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.session-meta strong {
+  overflow: hidden;
+  font-size: 0.7rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-meta small {
+  overflow: hidden;
+  color: #94a3b8;
+  font-size: 0.58rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-icon-btn {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.session-icon-btn:hover {
+  background: rgba(15, 23, 42, 0.06);
+  color: #334155;
+}
+
+.session-icon-btn.danger:hover {
+  background: #fff1f2;
+  color: #be123c;
+}
+
+.session-add {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 4px;
+  padding: 8px;
+  border-top: 1px solid #eef2f7;
+  color: #b45309;
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
+.session-add:hover {
+  text-decoration: underline;
+}
+
+html[data-theme='dark'] .session-switcher-trigger,
+html[data-theme='dark'] .session-menu {
+  background: var(--d-card);
+  color: var(--d-text);
+}
+
+html[data-theme='dark'] .session-menu-head,
+html[data-theme='dark'] .session-add {
+  border-color: var(--d-line);
+}
+
+html[data-theme='dark'] .session-item.active {
+  background: rgba(245, 158, 11, 0.14);
+}
+
+/* ---- Activity log filters --------------------------------------------- */
+
+.log-search-input {
+  flex: 1 1 260px;
+  min-width: 200px;
+}
+
+.letter-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 0 12px;
+  padding-bottom: 4px;
+  overflow-x: auto;
+  flex-wrap: nowrap;
+  overscroll-behavior: contain;
+}
+
+.letter-filter-label {
+  flex: none;
+  margin-right: 4px;
+  color: #94a3b8;
+  font-size: 0.6rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.letter-chip {
+  flex: none;
+  min-width: 25px;
+  height: 25px;
+  padding: 0 5px;
+  border: 1px solid var(--d-line);
+  border-radius: 7px;
+  background: #fff;
+  color: #64748b;
+  font-size: 0.6rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.letter-chip.active {
+  border-color: #f59e0b;
+  background: #fff7e6;
+  color: #b45309;
+}
+
+html[data-theme='dark'] .letter-chip {
+  background: var(--d-card);
+  color: var(--d-text);
+}
+
+html[data-theme='dark'] .letter-chip.active {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fcd34d;
+}
+
+/* ---- Searchable client combobox -------------------------------------- */
+
+.client-search-select {
+  position: relative;
+  flex: 1 1 280px;
+  min-width: 220px;
+}
+
+.client-search-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--d-line);
+  border-radius: 9px;
+  background: #fff;
+  color: var(--d-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.client-search-trigger > svg:last-child {
+  flex: none;
+  color: #94a3b8;
+  transform: rotate(90deg);
+}
+
+.client-search-value {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+  font-size: 0.72rem;
+  color: #64748b;
+}
+
+.client-search-value strong {
+  overflow: hidden;
+  color: var(--d-text);
+  font-size: 0.72rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.client-search-value small {
+  overflow: hidden;
+  color: #94a3b8;
+  font-size: 0.6rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.client-search-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 75;
+  padding: 8px;
+  border: 1px solid var(--d-line);
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 18px 48px rgba(15, 23, 42, 0.18);
+}
+
+.client-search-input {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 8px;
+  border: 1px solid var(--d-line);
+  border-radius: 8px;
+  background: #f8fafc;
+  color: #94a3b8;
+}
+
+.client-search-input input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--d-text);
+  font-size: 0.72rem;
+}
+
+.client-search-list {
+  display: grid;
+  gap: 2px;
+  max-height: 270px;
+  margin-top: 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.client-search-option {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--d-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.client-search-option strong {
+  overflow: hidden;
+  font-size: 0.72rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.client-search-option small {
+  overflow: hidden;
+  color: #94a3b8;
+  font-size: 0.6rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.client-search-option:hover,
+.client-search-option.active {
+  background: #fff7e6;
+}
+
+.client-search-empty {
+  padding: 10px 8px;
+  color: #94a3b8;
+  font-size: 0.66rem;
+  text-align: center;
+}
+
+html[data-theme='dark'] .client-search-trigger,
+html[data-theme='dark'] .client-search-panel {
+  background: var(--d-card);
+  color: var(--d-text);
+}
+
+html[data-theme='dark'] .client-search-input {
+  background: var(--d-bg);
+}
+
+html[data-theme='dark'] .client-search-option:hover,
+html[data-theme='dark'] .client-search-option.active {
+  background: rgba(245, 158, 11, 0.12);
+}
+
+@media (max-width: 720px) {
+  .mobile-banking-section .mobile-banking-card:nth-child(3) {
+    grid-column: auto;
+  }
+
+  .client-search-select {
+    flex-basis: 100%;
+    min-width: 0;
+  }
+
+  .client-search-list {
+    max-height: 230px;
+  }
+
+  .clients-pagination {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .clients-pagination .demo-pagination-actions {
+    width: 100%;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .client-profile-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .client-profile-title {
+    align-items: flex-start;
+  }
+
+  .profile-row {
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .profile-value {
+    text-align: left;
   }
 }
 

@@ -159,114 +159,47 @@ export default function MobileBankingPage() {
           </div>
         </div>
       ) : (
-        <section style={{ display: 'grid', gap: 14 }}>
-          {PROVIDERS.map((provider) => {
-            const form = forms[provider.type];
-            return (
-              <article className="demo-card" key={provider.type}>
-                <div className="demo-card-head">
-                  <div>
-                    <h3>{provider.label}</h3>
-                    <p>Merchant + Personal account configuration</p>
-                  </div>
-                  <label
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 8,
-                      fontSize: 12,
-                      color: '#475569',
-                    }}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={form.isActive}
-                      onChange={(event) =>
-                        updateForm(provider.type, { isActive: event.target.checked })
-                      }
-                      style={{ width: 17, height: 17, accentColor: '#f59e0b' }}
-                    />
-                    Provider চালু
-                  </label>
-                </div>
-
-                <div className="demo-grid-2 equal">
-                  <div className="demo-form">
-                    <div className="demo-card-head" style={{ marginBottom: 0 }}>
-                      <div>
-                        <h3 style={{ fontSize: '0.8rem' }}>Merchant</h3>
-                        <p>API / অটো ও ম্যানুয়াল Payment</p>
-                      </div>
-                      <label style={{ fontSize: 11, color: '#64748b' }}>
-                        <input
-                          type="checkbox"
-                          checked={form.merchantActive}
-                          onChange={(event) =>
-                            updateForm(provider.type, {
-                              merchantActive: event.target.checked,
-                            })
-                          }
-                          style={{ accentColor: '#f59e0b' }}
-                        />{' '}
-                        Active
-                      </label>
+        <>
+          <section className="demo-grid-2 equal mobile-banking-section">
+            {PROVIDERS.map((provider) => {
+              const form = forms[provider.type];
+              return (
+                <article
+                  className="demo-card mobile-banking-card"
+                  key={`personal-${provider.type}`}
+                >
+                  <div className="demo-card-head">
+                    <div>
+                      <h3>{provider.label} Personal</h3>
+                      <p>Send Money · manual verification</p>
                     </div>
-
-                    <div className="live-field">
-                      <label>Merchant Number</label>
+                    <label className="mb-provider-toggle">
                       <input
-                        value={form.merchantNumber}
+                        type="checkbox"
+                        checked={form.isActive}
                         onChange={(event) =>
                           updateForm(provider.type, {
-                            merchantNumber: event.target.value,
-                          })
-                        }
-                        placeholder="01XXXXXXXXX"
-                      />
-                    </div>
-                    <div className="live-field">
-                      <label>Label</label>
-                      <input
-                        value={form.merchantLabel}
-                        onChange={(event) =>
-                          updateForm(provider.type, { merchantLabel: event.target.value })
-                        }
-                      />
-                    </div>
-                    <div className="live-field">
-                      <label>Instructions</label>
-                      <textarea
-                        rows={2}
-                        value={form.merchantInstructions}
-                        onChange={(event) =>
-                          updateForm(provider.type, {
-                            merchantInstructions: event.target.value,
+                            isActive: event.target.checked,
                           })
                         }
                       />
-                    </div>
+                      Provider active
+                    </label>
                   </div>
 
                   <div className="demo-form">
-                    <div className="demo-card-head" style={{ marginBottom: 0 }}>
-                      <div>
-                        <h3 style={{ fontSize: '0.8rem' }}>Personal</h3>
-                        <p>Send Money (manual verification)</p>
-                      </div>
-                      <label style={{ fontSize: 11, color: '#64748b' }}>
-                        <input
-                          type="checkbox"
-                          checked={form.personalActive}
-                          onChange={(event) =>
-                            updateForm(provider.type, {
-                              personalActive: event.target.checked,
-                            })
-                          }
-                          style={{ accentColor: '#f59e0b' }}
-                        />{' '}
-                        Active
-                      </label>
-                    </div>
+                    <label className="mb-active-row">
+                      <input
+                        type="checkbox"
+                        checked={form.personalActive}
+                        onChange={(event) =>
+                          updateForm(provider.type, {
+                            personalActive: event.target.checked,
+                          })
+                        }
+                      />
+                      Portal-এ এই Personal নম্বর দেখাবে
+                    </label>
 
                     <div className="live-field">
                       <label>Personal Number</label>
@@ -285,7 +218,9 @@ export default function MobileBankingPage() {
                       <input
                         value={form.personalLabel}
                         onChange={(event) =>
-                          updateForm(provider.type, { personalLabel: event.target.value })
+                          updateForm(provider.type, {
+                            personalLabel: event.target.value,
+                          })
                         }
                       />
                     </div>
@@ -301,24 +236,122 @@ export default function MobileBankingPage() {
                         }
                       />
                     </div>
-                  </div>
-                </div>
 
-                <div className="live-form-actions">
-                  <button
-                    className="demo-btn primary"
-                    type="button"
-                    onClick={() => save(provider.type)}
-                    disabled={saving === provider.type}
-                  >
-                    <Icon name="check" size={14} />
-                    {saving === provider.type ? 'সেভ হচ্ছে…' : `${provider.label} সেভ করুন`}
-                  </button>
-                </div>
-              </article>
-            );
-          })}
-        </section>
+                    <div className="live-form-actions">
+                      <button
+                        className="demo-btn primary"
+                        type="button"
+                        onClick={() => save(provider.type)}
+                        disabled={saving === provider.type}
+                      >
+                        <Icon name="check" size={14} />
+                        {saving === provider.type
+                          ? 'সেভ হচ্ছে…'
+                          : `${provider.label} Personal সেভ`}
+                      </button>
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </section>
+
+          <section className="demo-grid-2 equal mobile-banking-section">
+            {PROVIDERS.map((provider) => {
+              const form = forms[provider.type];
+              return (
+                <article
+                  className="demo-card mobile-banking-card"
+                  key={`merchant-${provider.type}`}
+                >
+                  <div className="demo-card-head">
+                    <div>
+                      <h3>{provider.label} Merchant</h3>
+                      <p>API / auto ও manual payment</p>
+                    </div>
+                    <label className="mb-provider-toggle">
+                      <input
+                        type="checkbox"
+                        checked={form.isActive}
+                        onChange={(event) =>
+                          updateForm(provider.type, {
+                            isActive: event.target.checked,
+                          })
+                        }
+                      />
+                      Provider active
+                    </label>
+                  </div>
+
+                  <div className="demo-form">
+                    <label className="mb-active-row">
+                      <input
+                        type="checkbox"
+                        checked={form.merchantActive}
+                        onChange={(event) =>
+                          updateForm(provider.type, {
+                            merchantActive: event.target.checked,
+                          })
+                        }
+                      />
+                      Merchant/API পেমেন্ট চালু
+                    </label>
+
+                    <div className="live-field">
+                      <label>Merchant Number</label>
+                      <input
+                        value={form.merchantNumber}
+                        onChange={(event) =>
+                          updateForm(provider.type, {
+                            merchantNumber: event.target.value,
+                          })
+                        }
+                        placeholder="01XXXXXXXXX"
+                      />
+                    </div>
+                    <div className="live-field">
+                      <label>Label</label>
+                      <input
+                        value={form.merchantLabel}
+                        onChange={(event) =>
+                          updateForm(provider.type, {
+                            merchantLabel: event.target.value,
+                          })
+                        }
+                      />
+                    </div>
+                    <div className="live-field">
+                      <label>Instructions</label>
+                      <textarea
+                        rows={2}
+                        value={form.merchantInstructions}
+                        onChange={(event) =>
+                          updateForm(provider.type, {
+                            merchantInstructions: event.target.value,
+                          })
+                        }
+                      />
+                    </div>
+
+                    <div className="live-form-actions">
+                      <button
+                        className="demo-btn primary"
+                        type="button"
+                        onClick={() => save(provider.type)}
+                        disabled={saving === provider.type}
+                      >
+                        <Icon name="check" size={14} />
+                        {saving === provider.type
+                          ? 'সেভ হচ্ছে…'
+                          : `${provider.label} Merchant সেভ`}
+                      </button>
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </section>
+        </>
       )}
 
       {toast ? (

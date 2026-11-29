@@ -5,6 +5,7 @@ import { Icon } from '@/components/icon';
 import { useI18n } from '@/lib/i18n';
 import { useLiveAuth } from '@/lib/live-auth';
 import { beginImpersonation } from '@/lib/impersonation';
+import { copyText, generatePassword } from '@/lib/password';
 import type { ManagedRole, ManagedUser, PermissionOption } from '@/lib/live-api';
 import {
   createManagedUser,
@@ -89,6 +90,7 @@ export default function LiveUsersPage() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [passwordError, setPasswordError] = useState('');
   const [passwordSaving, setPasswordSaving] = useState(false);
+  const [passwordSaved, setPasswordSaved] = useState(false);
   const [impersonating, setImpersonating] = useState<string | null>(null);
   const [toast, setToast] = useState<{ message: string; error?: boolean } | null>(null);
 
@@ -267,6 +269,14 @@ export default function LiveUsersPage() {
     }
   }
 
+  function openPassword(target: ManagedUser) {
+    setPasswordUser(target);
+    setNewPassword('');
+    setConfirmPassword('');
+    setPasswordError('');
+    setPasswordSaved(false);
+  }
+
   async function onResetPassword() {
     if (!passwordUser) return;
     setPasswordError('');
@@ -283,15 +293,23 @@ export default function LiveUsersPage() {
     setPasswordSaving(true);
     try {
       await resetUserPassword(passwordUser.id, newPassword);
-      setToast({ message: 'পাসওয়ার্ড রিসেট হয়েছে — সব পুরনো সেশন বন্ধ হয়েছে।' });
-      setPasswordUser(null);
-      setNewPassword('');
-      setConfirmPassword('');
+      setPasswordSaved(true);
+      setToast({
+        message: 'পাসওয়ার্ড সেট হয়েছে — modal বন্ধ করার আগে কপি করে নিন।',
+      });
     } catch (err) {
       setPasswordError(err instanceof Error ? err.message : 'পাসওয়ার্ড রিসেট হয়নি');
     } finally {
       setPasswordSaving(false);
     }
+  }
+
+  async function copyNewPassword() {
+    const copied = await copyText(newPassword);
+    setToast({
+      message: copied ? 'পাসওয়ার্ড কপি হয়েছে' : 'কপি করা যায়নি',
+      error: !copied,
+    });
   }
 
   async function onLoginAsUser(target: ManagedUser) {
@@ -523,7 +541,12 @@ export default function LiveUsersPage() {
                       <td>
                         <span className="demo-cell-main">{managedUser.name}</span>
                         <span className="demo-cell-sub">
-                          {managedUser.loginId ? `@${managedUser.loginId} · ` : ''}
+                          {managedUser.loginId ? (
+                            <>
+                              <span data-no-translate>@{managedUser.loginId}</span>
+                              {' · '}
+                            </>
+                          ) : null}
                           {managedUser.mobile}
                         </span>
                       </td>
@@ -587,12 +610,7 @@ export default function LiveUsersPage() {
                               <button
                                 className="demo-btn sm"
                                 type="button"
-                                onClick={() => {
-                                  setPasswordUser(managedUser);
-                                  setNewPassword('');
-                                  setConfirmPassword('');
-                                  setPasswordError('');
-                                }}
+                                onClick={() => openPassword(managedUser)}
                               >
                                 Reset Password
                               </button>
@@ -921,49 +939,126 @@ export default function LiveUsersPage() {
               </button>
             </div>
 
-            <div className="live-form-grid">
-              <div className="live-field full">
-                <label htmlFor="reset-pass">নতুন পাসওয়ার্ড *</label>
-                <input
-                  id="reset-pass"
-                  type="text"
-                  autoComplete="new-password"
-                  value={newPassword}
-                  onChange={(event) => setNewPassword(event.target.value)}
-                  minLength={8}
-                />
-              </div>
-              <div className="live-field full">
-                <label htmlFor="reset-pass2">আবার লিখুন *</label>
-                <input
-                  id="reset-pass2"
-                  type="text"
-                  value={confirmPassword}
-                  onChange={(event) => setConfirmPassword(event.target.value)}
-                  minLength={8}
-                />
-              </div>
-            </div>
+            {passwordSaved ? (
+              <>
+                <div className="password-success">
+                  <strong>Password সেট হয়েছে ✅</strong>
+                  <p>
+                    {passwordUser.name}
+                    {passwordUser.loginId ? (
+                      <>
+                        {' · Login ID: '}
+                        <span data-no-translate>@{passwordUser.loginId}</span>
+                      </>
+                    ) : null}
+                  </p>
+                  <div className="password-visible-row">
+                    <input readOnly value={newPassword} />
+                    <button
+                      className="demo-btn sm"
+                      type="button"
+                      onClick={() => void copyNewPassword()}
+                    >
+                      <Icon name="download" size={13} /> Copy
+                    </button>
+                  </div>
+                  <small>
+                    Modal বন্ধ করলে password-টা আর দেখা যাবে না। এখনই কপি করে
+                    সংরক্ষণ করুন।
+                  </small>
+                </div>
+                <div className="live-form-actions">
+                  <button
+                    className="demo-btn primary"
+                    type="button"
+                    onClick={() => {
+                      setPasswordUser(null);
+                      setPasswordSaved(false);
+                    }}
+                  >
+                    বন্ধ করুন
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="demo-note password-current-note">
+                  <strong>Current password দেখা সম্ভব নয়</strong> — নিরাপত্তার
+                  জন্য bcrypt hash হিসেবে সংরক্ষিত। নতুন password সেট করুন; নিচে
+                  দেখা ও কপি করা যাবে।
+                </div>
 
-            {passwordError ? (
-              <div className="live-error" style={{ marginTop: 14 }}>
-                {passwordError}
-              </div>
-            ) : null}
+                <div className="live-form-grid">
+                  <div className="live-field full">
+                    <label htmlFor="reset-pass">নতুন পাসওয়ার্ড *</label>
+                    <div className="password-visible-row">
+                      <input
+                        id="reset-pass"
+                        type="text"
+                        autoComplete="new-password"
+                        value={newPassword}
+                        onChange={(event) => setNewPassword(event.target.value)}
+                        minLength={8}
+                      />
+                      <button
+                        className="demo-btn sm"
+                        type="button"
+                        onClick={() => {
+                          const generated = generatePassword();
+                          setNewPassword(generated);
+                          setConfirmPassword(generated);
+                        }}
+                      >
+                        Generate
+                      </button>
+                      <button
+                        className="demo-btn sm"
+                        type="button"
+                        disabled={!newPassword}
+                        onClick={() => void copyNewPassword()}
+                      >
+                        Copy
+                      </button>
+                    </div>
+                  </div>
+                  <div className="live-field full">
+                    <label htmlFor="reset-pass2">আবার লিখুন *</label>
+                    <input
+                      id="reset-pass2"
+                      type="text"
+                      autoComplete="new-password"
+                      value={confirmPassword}
+                      onChange={(event) => setConfirmPassword(event.target.value)}
+                      minLength={8}
+                    />
+                  </div>
+                </div>
 
-            <div className="live-form-actions">
-              <button className="demo-btn" type="button" onClick={() => setPasswordUser(null)}>
-                বাতিল
-              </button>
-              <button
-                className="demo-btn primary"
-                type="button"
-                onClick={onResetPassword}
-                disabled={passwordSaving}
-              >
-                {passwordSaving ? 'রিসেট হচ্ছে…' : 'পাসওয়ার্ড রিসেট করুন'}
-              </button>
-            </div>
+                {passwordError ? (
+                  <div className="live-error" style={{ marginTop: 14 }}>
+                    {passwordError}
+                  </div>
+                ) : null}
+
+                <div className="live-form-actions">
+                  <button
+                    className="demo-btn"
+                    type="button"
+                    onClick={() => setPasswordUser(null)}
+                  >
+                    বাতিল
+                  </button>
+                  <button
+                    className="demo-btn primary"
+                    type="button"
+                    onClick={onResetPassword}
+                    disabled={passwordSaving}
+                  >
+                    {passwordSaving ? 'রিসেট হচ্ছে…' : 'পাসওয়ার্ড রিসেট করুন'}
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         </div>
       ) : null}
