@@ -11,6 +11,7 @@ import { PrismaModule } from './prisma/prisma.module';
 import { ReportsModule } from './reports/reports.module';
 import { SettingsModule } from './settings/settings.module';
 import { SyncModule } from './sync/sync.module';
+import { ExecutionModeModule } from './upstream/execution-mode.module';
 import { UpstreamModule } from './upstream/upstream.module';
 import { UsersModule } from './users/users.module';
 import { WebhooksModule } from './webhooks/webhooks.module';
@@ -22,6 +23,7 @@ import { WebhooksModule } from './webhooks/webhooks.module';
       envFilePath: ['../../.env', '.env'],
     }),
     PrismaModule,
+    ExecutionModeModule,
     AuthModule,
     UsersModule,
     ClientsModule,

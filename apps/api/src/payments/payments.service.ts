@@ -9,6 +9,8 @@ import { Prisma } from '@isp/db';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AuthUser } from '../auth/types/auth-user';
 import { InvoicesService } from '../billing/invoices.service';
+import { ExecutionModeService } from '../upstream/execution-mode.service';
+import { ReferenceRechargeDto } from './dto/reference-recharge.dto';
 import {
   CreatePaymentDto,
   ListPaymentsDto,
@@ -21,6 +23,7 @@ export class PaymentsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly invoicesService: InvoicesService,
+    private readonly executionMode: ExecutionModeService,
   ) {}
 
   async list(actor: AuthUser, query: ListPaymentsDto) {
@@ -512,6 +515,164 @@ export class PaymentsService {
     });
     if (!invoice) throw new NotFoundException('Invoice not found for this client');
     return invoice;
+  }
+
+  /**
+   * Reference-based recharge:
+   *   reference (4-digit payment code) → client → days → RechargeJob.
+   *
+   * Safety:
+   *  - Unknown reference never recharges: it is parked in ReconciliationIssue.
+   *  - TrxID idempotency prevents double recharge for the same payment.
+   *  - Days use the same ceil(amount / dailyRate) rule as invoice verification.
+   *  - Sub-one-day / missing billing profile goes to manual review.
+   *  - The queued job is later executed by the API or AI worker, whichever
+   *    mode is active at that moment (the workers re-check the mode).
+   */
+  async referenceRecharge(actor: AuthUser, dto: ReferenceRechargeDto) {
+    const referenceCode = dto.referenceCode.trim();
+    const mode = await this.executionMode.getMode(actor.tenantId);
+
+    // 1) Idempotency by TrxID.
+    if (dto.trxId) {
+      const duplicate = await this.prisma.payment.findFirst({
+        where: { tenantId: actor.tenantId, trxId: dto.trxId },
+        select: { id: true, status: true },
+      });
+      if (duplicate) {
+        return {
+          status: 'duplicate',
+          reason: 'TRX_ALREADY_USED',
+          paymentId: duplicate.id,
+          paymentStatus: duplicate.status,
+        };
+      }
+    }
+
+    // 2) Reference → client (never guess another account).
+    const client = await this.prisma.client.findFirst({
+      where: { tenantId: actor.tenantId, paymentCode: referenceCode },
+      include: {
+        billingProfile: true,
+        subscriptions: {
+          where: { status: 'active' },
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+          include: { package: true },
+        },
+      },
+    });
+
+    const parkForReview = async (reason: string, extra: Record<string, unknown> = {}) => {
+      await this.prisma.reconciliationIssue
+        .create({
+          data: {
+            tenantId: actor.tenantId,
+            type: reason,
+            refType: 'reference',
+            refId: referenceCode,
+            status: 'open',
+            details: JSON.stringify({
+              amountPaisa: dto.amountPaisa,
+              trxId: dto.trxId ?? null,
+              note: dto.note ?? null,
+              ...extra,
+            }),
+          },
+        })
+        .catch(() => undefined);
+      await this.audit(actor, `payment.reference_recharge.${reason}`, referenceCode, {
+        amountPaisa: dto.amountPaisa,
+        trxId: dto.trxId ?? null,
+      });
+      return { status: 'pending_review' as const, reason, referenceCode };
+    };
+
+    if (!client) return parkForReview('REFERENCE_NOT_FOUND');
+
+    // 3) Days from the software billing rules.
+    const pkg = client.subscriptions[0]?.package;
+    const monthly = Number(
+      client.billingProfile?.monthlyAmountOverride ?? pkg?.localPrice ?? 0,
+    );
+    const dailyRate = monthly > 0 ? Math.ceil(monthly / 30) : 0;
+    if (dailyRate <= 0) return parkForReview('NO_BILLING_PROFILE', { clientId: client.id });
+
+    const days = Math.ceil(dto.amountPaisa / dailyRate);
+    if (!Number.isFinite(days) || days < 1) {
+      return parkForReview('BELOW_ONE_DAY', { clientId: client.id, dailyRate });
+    }
+    const MAX_DAYS = 365;
+    if (days > MAX_DAYS) {
+      return parkForReview('DAYS_OVER_LIMIT', { clientId: client.id, days });
+    }
+
+    const upstreamCost = pkg
+      ? Math.ceil((Number(pkg.upstreamPrice) / 30) * days)
+      : 0;
+
+    const invoice = await this.prisma.invoice.findFirst({
+      where: {
+        tenantId: actor.tenantId,
+        clientId: client.id,
+        status: { in: ['unpaid', 'partial'] },
+      },
+      orderBy: { issueDate: 'desc' },
+      select: { id: true },
+    });
+
+    // 4) Verified payment + queued recharge job (unique per payment).
+    const payment = await this.prisma.payment.create({
+      data: {
+        tenantId: actor.tenantId,
+        clientId: client.id,
+        invoiceId: invoice?.id ?? null,
+        method: 'manual',
+        provider: 'manual',
+        accountType: 'merchant',
+        channel: 'reference',
+        amount: BigInt(dto.amountPaisa),
+        trxId: dto.trxId || null,
+        referenceCode,
+        status: 'verified',
+        verifiedBy: actor.id,
+        verifiedAt: new Date(),
+        gatewayPayload: dto.note ? JSON.stringify({ note: dto.note }) : null,
+      },
+    });
+
+    const rechargeJob = await this.prisma.rechargeJob.create({
+      data: {
+        tenantId: actor.tenantId,
+        clientId: client.id,
+        invoiceId: invoice?.id ?? null,
+        paymentId: payment.id,
+        packageId: pkg?.id,
+        amount: BigInt(dto.amountPaisa),
+        durationDays: days,
+        upstreamCostPaisa: BigInt(upstreamCost),
+        status: 'queued',
+        idempotencyKey: `recharge:${payment.id}`,
+      },
+    });
+
+    await this.audit(actor, 'payment.reference_recharge.queued', payment.id, {
+      referenceCode,
+      amountPaisa: dto.amountPaisa,
+      days,
+      mode,
+    });
+
+    return {
+      status: 'queued' as const,
+      mode,
+      paymentId: payment.id,
+      rechargeJobId: rechargeJob.id,
+      clientId: client.id,
+      username: client.pppoeUsername ?? client.name,
+      days,
+      amountPaisa: dto.amountPaisa,
+    };
   }
 
   private async isAutoRechargeEnabled(tenantId: string) {

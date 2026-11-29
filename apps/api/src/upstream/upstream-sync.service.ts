@@ -12,11 +12,13 @@ import {
   TriangleClient,
   UpstreamBusinessError,
   browserLogin,
+  browserRecharge,
 } from '@isp/adapter-triangle';
 import { decryptString, encryptString } from '../common/crypto';
 import { extractOtpCode } from '../webhooks/sms-parser.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { SyncStatusService } from '../sync/sync-status.service';
+import { ExecutionModeService } from './execution-mode.service';
 import { OtpWindowService } from './otp-window.service';
 
 interface SyncReport {
@@ -116,11 +118,52 @@ export class UpstreamSyncService implements OnModuleInit {
     private readonly prisma: PrismaService,
     private readonly syncStatus: SyncStatusService,
     private readonly otpWindows: OtpWindowService,
+    private readonly executionMode: ExecutionModeService,
   ) {}
 
   onModuleInit() {
     this.startAutoSyncIfEnabled();
     this.startScheduledTimesSync();
+    this.startAiRechargeWorker();
+  }
+
+  /**
+   * Polls queued recharge jobs every 2 minutes and runs ONLY the worker that
+   * matches the persisted mode. The workers re-check the mode themselves too.
+   */
+  private startAiRechargeWorker() {
+    const timer = setInterval(async () => {
+      try {
+        const tenants = await this.prisma.tenant.findMany({
+          where: { status: 'active' },
+          select: { id: true },
+        });
+        for (const tenant of tenants) {
+          const mode = await this.executionMode.getMode(tenant.id);
+          if (mode === 'api') {
+            const res = await this.processRechargeJobs(tenant.id).catch((error) => {
+              this.logger.warn(`API recharge failed: ${(error as Error).message}`);
+              return null;
+            });
+            if (res && res.processed > 0) {
+              this.logger.log(
+                `API recharge ${tenant.id}: ${res.succeeded}/${res.processed} succeeded`,
+              );
+            }
+          } else {
+            const res = await this.processAiRechargeJobs(tenant.id);
+            if (res.processed > 0) {
+              this.logger.log(
+                `AI recharge ${tenant.id}: ${res.succeeded}/${res.processed} succeeded`,
+              );
+            }
+          }
+        }
+      } catch (error) {
+        this.logger.warn(`Recharge worker tick failed: ${(error as Error).message}`);
+      }
+    }, 2 * 60 * 1000);
+    timer.unref();
   }
 
   private get credentials() {
@@ -1480,6 +1523,14 @@ export class UpstreamSyncService implements OnModuleInit {
     errors: string[];
   }> {
     const result = { processed: 0, succeeded: 0, failed: 0, errors: [] as string[] };
+
+    // SAFETY GUARD: the API worker must never run while AI mode is active.
+    const mode = await this.executionMode.getMode(tenantId);
+    if (mode !== 'api') {
+      result.errors.push(`MODE_NOT_API (current: ${mode})`);
+      return result;
+    }
+
     const { username, password } = this.credentials;
     if (!username || !password) {
       result.errors.push('TRIANGLE credentials not configured');
@@ -1579,6 +1630,126 @@ export class UpstreamSyncService implements OnModuleInit {
         result.errors.push(`${job.id}: ${message}`);
       }
     }
+    return result;
+  }
+
+  /**
+   * AI-mode recharge worker.
+   *
+   * SAFETY GUARD: refuses to run unless the persisted mode is exactly "ai"
+   * (re-checked immediately before every single recharge).
+   */
+  async processAiRechargeJobs(tenantId: string): Promise<{
+    processed: number;
+    succeeded: number;
+    failed: number;
+    errors: string[];
+  }> {
+    const result = { processed: 0, succeeded: 0, failed: 0, errors: [] as string[] };
+
+    if ((await this.executionMode.getMode(tenantId)) !== 'ai') {
+      result.errors.push('MODE_NOT_AI');
+      return result;
+    }
+
+    if (this.busy.has(`ai:${tenantId}`)) {
+      result.errors.push('AI_WORKER_BUSY');
+      return result;
+    }
+    this.busy.add(`ai:${tenantId}`);
+
+    try {
+      const jobs = await this.prisma.rechargeJob.findMany({
+        where: { tenantId, status: 'queued' },
+        orderBy: { createdAt: 'asc' },
+        take: 5,
+        select: {
+          id: true,
+          durationDays: true,
+          idempotencyKey: true,
+          client: {
+            select: { upstreamUuid: true, pppoeUsername: true, name: true },
+          },
+        },
+      });
+
+      const { username, password } = this.credentials;
+
+      for (const job of jobs) {
+        // Re-check right before acting (mode may have changed meanwhile).
+        if ((await this.executionMode.getMode(tenantId)) !== 'ai') {
+          result.errors.push('MODE_CHANGED_TO_API');
+          break;
+        }
+        result.processed += 1;
+
+        const uuid = job.client?.upstreamUuid;
+        const panelUsername = job.client?.pppoeUsername ?? job.client?.name;
+        const days = job.durationDays;
+        if (!uuid || !panelUsername || !days) {
+          await this.prisma.rechargeJob.update({
+            where: { id: job.id },
+            data: {
+              status: 'failed',
+              attempts: { increment: 1 },
+              lastError: 'Missing uuid / username / durationDays',
+            },
+          });
+          result.failed += 1;
+          continue;
+        }
+
+        const window = await this.otpWindows.start(tenantId, { trigger: 'auto' });
+        const startedAt = new Date();
+
+        try {
+          const { details } = await browserRecharge({
+            baseUrl: this.credentials.baseUrl,
+            username,
+            password,
+            uuid,
+            panelUsername,
+            days,
+            headless: this.config.get<string>('PLAYWRIGHT_HEADLESS') !== 'false',
+            timeoutMs: 240_000,
+            getOtp: () => this.waitForOtpFromDb(tenantId, startedAt),
+            onProgress: async (step, message) => {
+              this.logger.log(`[AI recharge ${job.id}] ${step}: ${message}`);
+            },
+          });
+
+          await this.otpWindows.supersede(tenantId, 'ai_recharge_completed').catch(() => undefined);
+          await this.prisma.rechargeJob.update({
+            where: { id: job.id },
+            data: {
+              status: 'completed',
+              attempts: { increment: 1 },
+              upstreamRef: JSON.stringify(details).slice(0, 500),
+            },
+          });
+          result.succeeded += 1;
+        } catch (error) {
+          const message = (error as Error).message;
+          const transient =
+            /OTP_NOT_RECEIVED|TIMEOUT|NETWORK|NO_RESPONSE|MODE_CHANGED/i.test(message) ||
+            /ECONN|ENOTFOUND|EAI_AGAIN/i.test(message);
+          await this.prisma.rechargeJob.update({
+            where: { id: job.id },
+            data: {
+              status: transient ? 'queued' : 'failed',
+              attempts: { increment: 1 },
+              lastError: message.slice(0, 500),
+            },
+          });
+          await this.otpWindows.fail(window.id, message).catch(() => undefined);
+          result.failed += 1;
+          result.errors.push(`${job.id}: ${message}`);
+        }
+      }
+    } finally {
+      this.busy.delete(`ai:${tenantId}`);
+    }
+
     return result;
   }
 

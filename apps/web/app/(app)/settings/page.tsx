@@ -11,9 +11,11 @@ import type {
 } from '@/lib/live-api';
 import {
   getAutoRechargeSettings,
+  getExecutionMode,
   getPaymentSettings,
   getSmsSettings,
   getTaxSettings,
+  setExecutionMode,
   updateAutoRechargeSettings,
   updatePaymentSettings,
   updateSmsSettings,
@@ -30,6 +32,8 @@ export default function LiveSettingsPage() {
   const [payment, setPayment] = useState<PaymentSettings | null>(null);
   const [sms, setSms] = useState<SmsSettings | null>(null);
   const [auto, setAuto] = useState<AutoRechargeSettings | null>(null);
+  const [execMode, setExecMode] = useState<'api' | 'ai' | null>(null);
+  const [modeSaving, setModeSaving] = useState(false);
 
   const [taxForm, setTaxForm] = useState({
     enabled: false,
@@ -59,6 +63,24 @@ export default function LiveSettingsPage() {
   const canPayment = user?.permissions.includes('settings.payment') ?? false;
   const canSms = user?.permissions.includes('settings.sms') ?? false;
   const canAuto = user?.permissions.includes('auto_recharge.toggle') ?? false;
+  const isSuperAdmin = user?.role === 'super_admin';
+
+  async function saveMode(mode: 'api' | 'ai') {
+    if (!isSuperAdmin || modeSaving) return;
+    setModeSaving(true);
+    try {
+      const result = await setExecutionMode(mode);
+      setExecMode(result.mode);
+      setToast({ message: `Execution mode: ${result.mode.toUpperCase()}` });
+    } catch (err) {
+      setToast({
+        message: err instanceof Error ? err.message : 'Mode switch failed',
+        error: true,
+      });
+    } finally {
+      setModeSaving(false);
+    }
+  }
 
   useEffect(() => {
     if (!toast) return;
@@ -73,6 +95,7 @@ export default function LiveSettingsPage() {
       canPayment ? getPaymentSettings() : Promise.resolve([]),
       canSms ? getSmsSettings() : Promise.resolve([]),
       canAuto ? getAutoRechargeSettings() : Promise.resolve(null),
+      isSuperAdmin ? getExecutionMode() : Promise.resolve(null),
     ]);
 
     if (results[0].status === 'fulfilled' && results[0].value) {
@@ -124,8 +147,13 @@ export default function LiveSettingsPage() {
       });
     }
 
+    if (results[4]?.status === 'fulfilled' && results[4].value) {
+      const data = results[4].value as { mode: 'api' | 'ai' };
+      setExecMode(data.mode);
+    }
+
     setLoading(false);
-  }, [canTax, canPayment, canSms, canAuto]);
+  }, [canTax, canPayment, canSms, canAuto, isSuperAdmin]);
 
   useEffect(() => {
     load();
@@ -239,6 +267,44 @@ export default function LiveSettingsPage() {
       ) : (
         <section className="demo-settings-grid">
           <div style={{ display: 'grid', gap: 14, alignContent: 'start' }}>
+            {isSuperAdmin ? (
+              <article className="demo-card">
+                <div className="demo-card-head">
+                  <div>
+                    <h3>Upstream Execution Mode</h3>
+                    <p>API আর AI একসাথে চলবে না — একটি active থাকবে</p>
+                  </div>
+                  <span
+                    className={`demo-badge ${execMode === 'ai' ? 'purple' : 'green'}`}
+                  >
+                    {execMode ? execMode.toUpperCase() : '—'}
+                  </span>
+                </div>
+                <div className="demo-actions" style={{ marginTop: 10 }}>
+                  <button
+                    className={`demo-btn ${execMode === 'api' ? 'primary' : 'ghost'}`}
+                    type="button"
+                    disabled={modeSaving}
+                    onClick={() => saveMode('api')}
+                  >
+                    API Mode
+                  </button>
+                  <button
+                    className={`demo-btn ${execMode === 'ai' ? 'primary' : 'ghost'}`}
+                    type="button"
+                    disabled={modeSaving}
+                    onClick={() => saveMode('ai')}
+                  >
+                    AI Mode
+                  </button>
+                </div>
+                <p className="demo-cell-sub" style={{ marginTop: 8 }}>
+                  API = direct HTTP · AI = browser automation. Backend guards প্রতিটি
+                  sync/recharge-এ mode যাচাই করে।
+                </p>
+              </article>
+            ) : null}
+
             {canTax ? (
               <article className="demo-card">
                 <div className="demo-card-head">

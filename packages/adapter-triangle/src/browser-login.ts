@@ -14,6 +14,8 @@ export interface BrowserLoginOptions {
   /** Overall browser timeout budget (ms). */
   timeoutMs?: number;
   onProgress?: (step: string, message: string) => void | Promise<void>;
+  /** Runs after a successful login, before the browser is closed. */
+  afterLogin?: (page: Page) => Promise<void>;
 }
 
 export interface BrowserLoginResult {
@@ -45,6 +47,7 @@ export async function browserLogin(options: BrowserLoginOptions): Promise<Browse
     headless = true,
     timeoutMs = 180_000,
     onProgress,
+    afterLogin,
   } = options;
 
   const base = baseUrl.replace(/\/+$/, '');
@@ -213,6 +216,10 @@ export async function browserLogin(options: BrowserLoginOptions): Promise<Browse
           .replace(/\s+/g, ' ')
           .slice(0, 160)}`,
       );
+    }
+
+    if (afterLogin) {
+      await afterLogin(page);
     }
 
     return {

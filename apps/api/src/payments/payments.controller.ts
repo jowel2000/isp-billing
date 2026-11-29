@@ -19,6 +19,7 @@ import {
   RejectPaymentDto,
 } from './dto/payment.dto';
 import { PaymentsService } from './payments.service';
+import { ReferenceRechargeDto } from './dto/reference-recharge.dto';
 
 @Controller('payments')
 @UseGuards(JwtAuthGuard, PermissionsGuard)
@@ -35,6 +36,19 @@ export class PaymentsController {
   @RequirePermissions('payments.collect')
   create(@CurrentUser() user: AuthUser, @Body() dto: CreatePaymentDto) {
     return this.paymentsService.create(user, dto);
+  }
+
+  /**
+   * Reference-based recharge: 4-digit code → client → days → queued job.
+   * The active API/AI worker later performs the actual upstream recharge.
+   */
+  @Post('reference-recharge')
+  @RequirePermissions('payments.collect')
+  referenceRecharge(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: ReferenceRechargeDto,
+  ) {
+    return this.paymentsService.referenceRecharge(user, dto);
   }
 
   @Get('unmatched')

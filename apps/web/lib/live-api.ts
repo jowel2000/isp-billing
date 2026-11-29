@@ -928,6 +928,22 @@ export function updateAutoRechargeSettings(payload: Record<string, unknown>) {
   });
 }
 
+export interface ExecutionModeSettings {
+  mode: 'api' | 'ai';
+  previous?: 'api' | 'ai';
+}
+
+export function getExecutionMode() {
+  return liveFetch<{ mode: 'api' | 'ai' }>('/settings/execution-mode');
+}
+
+export function setExecutionMode(mode: 'api' | 'ai') {
+  return liveFetch<ExecutionModeSettings>('/settings/execution-mode', {
+    method: 'PUT',
+    body: JSON.stringify({ mode }),
+  });
+}
+
 export function createPackage(payload: Record<string, unknown>) {
   return liveFetch<ApiPackage>('/packages', {
     method: 'POST',
