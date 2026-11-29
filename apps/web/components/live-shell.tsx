@@ -376,15 +376,17 @@ export function LiveShell({ children }: { children: React.ReactNode }) {
                   title={t('app.refreshTitle')}
                 >
                   <Icon name="trend-up" size={14} />
-                  {refreshState === 'refreshing'
-                    ? t('app.refreshSyncing')
-                    : refreshState === 'done'
-                      ? t('app.refreshDone')
-                      : refreshState === 'otp'
-                        ? t('app.refreshOtp')
-                        : refreshState === 'error'
-                          ? t('app.refreshError')
-                          : t('app.refreshNow')}
+                  <span className="topbar-action-text refresh-label">
+                    {refreshState === 'refreshing'
+                      ? t('app.refreshSyncing')
+                      : refreshState === 'done'
+                        ? t('app.refreshDone')
+                        : refreshState === 'otp'
+                          ? t('app.refreshOtp')
+                          : refreshState === 'error'
+                            ? t('app.refreshError')
+                            : t('app.refreshNow')}
+                  </span>
                 </button>
               )
             ) : null}

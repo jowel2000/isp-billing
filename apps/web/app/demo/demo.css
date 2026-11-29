@@ -1471,6 +1471,79 @@ html[data-theme='dark'] .demo-cooldown {
   }
 }
 
+/*
+ * Mobile header: keep the brand/title on its own row and move the action
+ * buttons below it. In the old single-row layout the fixed-width theme/
+ * language/bell/avatar chips squeezed the title and overlapped it.
+ */
+@media (max-width: 720px) {
+  .demo-topbar {
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 10px;
+    padding: 10px 14px;
+    min-height: 0;
+  }
+
+  .demo-topbar-left {
+    flex: 1 1 100%;
+    min-width: 0;
+    gap: 10px;
+  }
+
+  .demo-topbar-left > div {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .demo-topbar-eyebrow {
+    max-width: 100%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .demo-topbar h1 {
+    max-width: 100%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 1rem;
+  }
+
+  .demo-menu-btn {
+    flex: none;
+  }
+
+  .demo-top-actions {
+    flex: 1 1 100%;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .demo-top-actions .live-chip {
+    display: none;
+  }
+
+  /* Keep the countdown, but make the normal Refresh button icon-only. */
+  .demo-top-actions .topbar-action-text.refresh-label {
+    display: none;
+  }
+
+  .demo-topbar .demo-icon-btn,
+  .demo-topbar .demo-user {
+    flex: none;
+  }
+
+  .demo-topbar .demo-user {
+    padding: 4px;
+  }
+}
+
 @media (max-width: 620px) {
   .demo-stat-grid,
   .demo-package-grid {
