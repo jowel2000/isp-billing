@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { AiModule } from './ai/ai.module';
 import { AuthModule } from './auth/auth.module';
 import { InvoicesModule } from './billing/invoices.module';
 import { CatalogModule } from './catalog/catalog.module';
@@ -24,6 +25,7 @@ import { WebhooksModule } from './webhooks/webhooks.module';
     }),
     PrismaModule,
     ExecutionModeModule,
+    AiModule,
     AuthModule,
     UsersModule,
     ClientsModule,

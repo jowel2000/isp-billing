@@ -1,5 +1,10 @@
-import type { Page } from 'playwright';
+import type { ElementHandle, Page } from 'playwright';
 import { browserLogin, type BrowserLoginOptions, type BrowserLoginResult } from './browser-login';
+import {
+  UpstreamUiChangedError,
+  type UiElementCandidate,
+  type UiFallbackHooks,
+} from './ui-fallback';
 
 export interface BrowserRechargeOptions extends BrowserLoginOptions {
   /** Upstream client UUID. */
@@ -8,6 +13,13 @@ export interface BrowserRechargeOptions extends BrowserLoginOptions {
   panelUsername: string;
   /** Number of days to recharge. */
   days: number;
+  /** Optional LLM fallback hooks. Without them a selector failure aborts. */
+  fallback?: UiFallbackHooks;
+  /**
+   * Re-reads the persisted API/AI + plan mode immediately before the
+   * irreversible recharge click. Returning false aborts the job.
+   */
+  assertExecutionAllowed?: () => Promise<boolean>;
 }
 
 export interface BrowserRechargeDetails {
@@ -16,6 +28,7 @@ export interface BrowserRechargeDetails {
   availableBalance: number | null;
   expireBefore: string | null;
   expireAfter: string | null;
+  usedLlmFallback: boolean;
 }
 
 export interface BrowserRechargeResult {
@@ -23,11 +36,316 @@ export interface BrowserRechargeResult {
   details: BrowserRechargeDetails;
 }
 
-function parseMoney(text: string, label: RegExp): number | null {
-  const match = text.match(label);
-  if (!match) return null;
-  const value = Number(String(match[1]).replace(/,/g, ''));
-  return Number.isFinite(value) ? value : null;
+interface FallbackState {
+  usedLlmFallback: boolean;
+  fallbacks: number;
+}
+
+const MAX_FALLBACKS = 6;
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function parseMoney(text: string, labels: RegExp[]): number | null {
+  for (const label of labels) {
+    const match = text.match(label);
+    if (!match) continue;
+    const value = Number(String(match[1]).replace(/,/g, ''));
+    if (Number.isFinite(value)) return value;
+  }
+  return null;
+}
+
+function findDays(text: string): string | null {
+  const match = text.match(/TOTAL\s*DURATION\s*[\n:]*\s*(\d{1,4})\s*DAYS/i);
+  return match?.[1] ?? null;
+}
+
+function findExpireDate(text: string): string | null {
+  const patterns = [
+    /CURRENT\s+EXPIRE\s+DATE\s*[\n:]*\s*([0-9]{1,2} [A-Za-z]{3,9} [0-9]{4}(?:[ ,]+[0-9]{1,2}:[0-9]{2}\s?[AP]M)?)/i,
+    /EXPIRE\s+DATE\s*[\n:]*\s*([0-9]{1,2} [A-Za-z]{3,9} [0-9]{4})/i,
+  ];
+  for (const pattern of patterns) {
+    const match = text.match(pattern);
+    if (match?.[1]) return match[1];
+  }
+  return null;
+}
+
+function normalizeDate(raw: string): string | null {
+  const cleaned = raw.replace(/\s+/g, ' ').trim();
+  const parsed = new Date(cleaned);
+  if (Number.isNaN(parsed.getTime())) return null;
+  const year = parsed.getFullYear();
+  if (year < 2020 || year > 2035) return null;
+  return cleaned;
+}
+
+function normalizeMoney(raw: string): string | null {
+  const cleaned = raw.replace(/[^0-9.]/g, '');
+  const value = Number(cleaned);
+  if (!Number.isFinite(value) || value <= 0 || value > 10_000_000) return null;
+  return String(value);
+}
+
+function normalizeDays(raw: string): string | null {
+  const value = Number(raw.replace(/[^0-9]/g, ''));
+  if (!Number.isInteger(value) || value < 1 || value > 3650) return null;
+  return String(value);
+}
+
+async function collectCandidates(
+  page: Page,
+): Promise<Array<{ candidate: UiElementCandidate; handle: ElementHandle }>> {
+  const locator = page.locator(
+    'button, [role="button"], [role="option"], [role="menuitem"], a, input[type="button"], input[type="submit"]',
+  );
+
+  const total = Math.min(await locator.count().catch(() => 0), 80);
+  const handles: Array<{ candidate: UiElementCandidate; handle: ElementHandle }> = [];
+
+  for (let index = 0; index < total; index += 1) {
+    const element = locator.nth(index);
+    if (!(await element.isVisible().catch(() => false))) continue;
+
+    const info = await element
+      .evaluate((node: any) => {
+        const text = String(
+          node.innerText ?? node.textContent ?? node.value ?? '',
+        )
+          .replace(/\s+/g, ' ')
+          .trim();
+        const aria = String(node.getAttribute?.('aria-label') ?? '').trim();
+        const placeholder = String(node.getAttribute?.('placeholder') ?? '').trim();
+
+        return {
+          tag: String(node.tagName ?? '').toLowerCase(),
+          role: node.getAttribute?.('role') ?? null,
+          name: (text || aria || placeholder).slice(0, 100),
+          placeholder: placeholder || null,
+          type: node.getAttribute?.('type') ?? null,
+          dataDay: node.getAttribute?.('data-day') ?? null,
+        };
+      })
+      .catch(() => null);
+
+    if (!info) continue;
+
+    // Pin the actual DOM node so a re-render cannot shift the index onto a
+    // different element between the LLM answer and the click.
+    const handle = await element.elementHandle().catch(() => null);
+    if (!handle) continue;
+
+    handles.push({
+      candidate: { index: handles.length, ...info },
+      handle,
+    });
+    if (handles.length >= 40) break;
+  }
+
+  return handles;
+}
+
+async function clickViaFallback(
+  page: Page,
+  fallback: UiFallbackHooks,
+  step: string,
+  description: string,
+  guard?: (candidate: UiElementCandidate) => boolean,
+): Promise<boolean> {
+  const handles = await collectCandidates(page);
+  if (!handles.length) return false;
+
+  const chosenIndex = await fallback.resolveElement({
+    step,
+    description,
+    candidates: handles.map((handle) => handle.candidate),
+  });
+
+  if (
+    chosenIndex === null ||
+    !Number.isInteger(chosenIndex) ||
+    chosenIndex < 0 ||
+    chosenIndex >= handles.length
+  ) {
+    return false;
+  }
+
+  const chosen = handles[chosenIndex];
+  if (guard && !guard(chosen.candidate)) return false;
+
+  await chosen.handle.click({ timeout: 10_000 });
+  return true;
+}
+
+async function escalate(
+  page: Page,
+  options: BrowserRechargeOptions,
+  state: FallbackState,
+  step: string,
+  description: string,
+  error: string,
+  guard?: (candidate: UiElementCandidate) => boolean,
+): Promise<void> {
+  const fallback = options.fallback;
+  if (!fallback) throw new UpstreamUiChangedError(step, error);
+
+  if (state.fallbacks >= MAX_FALLBACKS) {
+    throw new UpstreamUiChangedError(step, 'LLM fallback limit exceeded');
+  }
+  state.fallbacks += 1;
+
+  let allowed = false;
+  try {
+    allowed = await fallback.onUiChanged({ step, error });
+  } catch (switchError) {
+    throw new UpstreamUiChangedError(
+      step,
+      `${error} | failover failed: ${messageOf(switchError)}`,
+    );
+  }
+
+  if (!allowed) {
+    throw new UpstreamUiChangedError(step, `${error} | LLM fallback unavailable`);
+  }
+
+  state.usedLlmFallback = true;
+  const clicked = await clickViaFallback(page, fallback, step, description, guard).catch(
+    () => false,
+  );
+  if (!clicked) {
+    throw new UpstreamUiChangedError(step, `${error} | LLM could not locate element`);
+  }
+}
+
+async function clickWithFallback(
+  page: Page,
+  options: BrowserRechargeOptions,
+  state: FallbackState,
+  step: string,
+  description: string,
+  scripted: () => Promise<void>,
+  guard?: (candidate: UiElementCandidate) => boolean,
+): Promise<void> {
+  try {
+    await scripted();
+  } catch (error) {
+    await escalate(page, options, state, step, description, messageOf(error), guard);
+  }
+}
+
+async function readValueWithFallback(
+  page: Page,
+  options: BrowserRechargeOptions,
+  state: FallbackState,
+  kind: 'date' | 'money' | 'days',
+  step: string,
+  description: string,
+  scripted: () => string | null,
+  validate: (raw: string) => string | null,
+): Promise<string> {
+  const direct = scripted();
+  if (direct) {
+    const normalized = validate(direct);
+    if (normalized) return normalized;
+  }
+
+  const fallback = options.fallback;
+  if (!fallback) throw new UpstreamUiChangedError(step, 'value not found');
+  if (state.fallbacks >= MAX_FALLBACKS) {
+    throw new UpstreamUiChangedError(step, 'LLM fallback limit exceeded');
+  }
+  state.fallbacks += 1;
+
+  let allowed = false;
+  try {
+    allowed = await fallback.onUiChanged({ step, error: 'expected value not found in page' });
+  } catch (switchError) {
+    throw new UpstreamUiChangedError(
+      step,
+      `value not found | failover failed: ${messageOf(switchError)}`,
+    );
+  }
+  if (!allowed) throw new UpstreamUiChangedError(step, 'value not found | LLM unavailable');
+
+  state.usedLlmFallback = true;
+  const text = (await page.locator('body').innerText().catch(() => '')).slice(0, 4000);
+  const raw = await fallback
+    .resolveValue({ kind, step, description, text })
+    .catch(() => null);
+  if (!raw) throw new UpstreamUiChangedError(step, 'LLM could not extract the value');
+
+  const normalized = validate(raw);
+  if (!normalized) {
+    throw new UpstreamUiChangedError(step, `LLM value rejected: ${raw.slice(0, 40)}`);
+  }
+  return normalized;
+}
+
+/** Opens the panel's duration dropdown (Radix needs pointer events). */
+async function openDurationMenu(page: Page): Promise<void> {
+  const menuIsVisible = async () => {
+    const optionVisible = await page
+      .getByRole('option', { name: /custom\s*range/i })
+      .first()
+      .isVisible()
+      .catch(() => false);
+    const listVisible = await page
+      .locator('[role="menu"], [role="listbox"]')
+      .first()
+      .isVisible()
+      .catch(() => false);
+    return optionVisible || listVisible;
+  };
+
+  try {
+    await page
+      .getByRole('button', { name: /select\s+duration/i })
+      .first()
+      .click({ timeout: 6_000 });
+  } catch {
+    // Fall through to the pointer-event path below.
+  }
+
+  if (await menuIsVisible()) return;
+
+  await page.evaluate(() => {
+    const g = globalThis as unknown as {
+      document: {
+        querySelectorAll(selectors: string): ArrayLike<{
+          innerText: string;
+          dispatchEvent(event: unknown): void;
+        }>;
+      };
+      PointerEvent: new (type: string, init: Record<string, unknown>) => unknown;
+      MouseEvent: new (type: string, init: Record<string, unknown>) => unknown;
+      window: unknown;
+    };
+
+    const btn = Array.from(g.document.querySelectorAll('button')).find((item) => {
+      const label = String(item.innerText ?? '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toLowerCase();
+      return label.includes('select') && label.includes('duration');
+    });
+    if (!btn) throw new Error('DURATION_BUTTON_NOT_FOUND');
+
+    const ev = { bubbles: true, cancelable: true, view: g.window };
+    btn.dispatchEvent(new g.PointerEvent('pointerdown', ev));
+    btn.dispatchEvent(new g.MouseEvent('mousedown', ev));
+    btn.dispatchEvent(new g.PointerEvent('pointerup', ev));
+    btn.dispatchEvent(new g.MouseEvent('mouseup', ev));
+    btn.dispatchEvent(new g.MouseEvent('click', ev));
+  });
+
+  await page.waitForTimeout(500);
+
+  if (!(await menuIsVisible())) {
+    throw new Error('duration menu did not open');
+  }
 }
 
 /**
@@ -38,6 +356,8 @@ function parseMoney(text: string, label: RegExp): number | null {
  *  - Verifies the deduction amount and upstream balance before confirming.
  *  - Verifies the selected duration equals the requested number of days.
  *  - Waits for the real recharge POST and requires a 2xx response.
+ *  - On a selector failure, asks the worker to fail over to LLM, then uses
+ *    the LLM only to locate the element. Days/amount are still code-driven.
  */
 export async function browserRecharge(
   options: BrowserRechargeOptions,
@@ -60,6 +380,7 @@ async function performRecharge(
   page: Page,
   options: BrowserRechargeOptions,
 ): Promise<BrowserRechargeDetails> {
+  const state: FallbackState = { usedLlmFallback: false, fallbacks: 0 };
   const base = options.baseUrl.replace(/\/+$/, '');
 
   await page.goto(`${base}/client/recharge/?uuid=${encodeURIComponent(options.uuid)}`, {
@@ -70,17 +391,31 @@ async function performRecharge(
 
   // ---- Pre-submit verification: correct account? -------------------------
   const pageText = await page.locator('body').innerText();
-  if (!pageText.includes(options.panelUsername)) {
+  const inputValues = await page
+    .locator('input')
+    .evaluateAll((nodes: any[]) => nodes.map((node) => String(node.value ?? '')).join(' '))
+    .catch(() => '');
+
+  if (!pageText.includes(options.panelUsername) && !inputValues.includes(options.panelUsername)) {
     throw new Error(`USERNAME_MISMATCH: page does not show ${options.panelUsername}`);
   }
 
-  const balance = parseMoney(pageText, /AVAILABLE BALANCE\s*\n?\s*([0-9.,]+)\s*BDT/i);
-  const expireMatch = pageText.match(
-    /CURRENT EXPIRE DATE\s*\n?\s*([0-9]{2} [A-Za-z]{3} [0-9]{4}(?: [0-9]{2}:[0-9]{2} [AP]M)?)/i,
-  );
-  const expireBefore = expireMatch?.[1] ?? null;
+  const balance = parseMoney(pageText, [
+    /AVAILABLE\s+BALANCE\s*[\n:]*\s*([0-9.,]+)\s*BDT/i,
+    /BALANCE\s*[\n:]*\s*([0-9.,]+)\s*BDT/i,
+  ]);
 
-  if (!expireBefore) throw new Error('EXPIRE_DATE_NOT_FOUND');
+  const expireBefore = await readValueWithFallback(
+    page,
+    options,
+    state,
+    'date',
+    'read_expire_date',
+    'the current expire date shown on the client recharge page',
+    () => findExpireDate(pageText),
+    normalizeDate,
+  );
+
   const start = new Date(expireBefore);
   if (Number.isNaN(start.getTime())) throw new Error('EXPIRE_DATE_INVALID');
 
@@ -88,69 +423,157 @@ async function performRecharge(
   end.setDate(end.getDate() + options.days);
 
   // ---- Choose Custom Range ------------------------------------------------
-  await page.evaluate(() => {
-    const g = globalThis as unknown as {
-      document: {
-        querySelectorAll(selectors: string): ArrayLike<{
-          innerText: string;
-          dispatchEvent(event: unknown): void;
-        }>;
-      };
-      PointerEvent: new (type: string, init: Record<string, unknown>) => unknown;
-      MouseEvent: new (type: string, init: Record<string, unknown>) => unknown;
-      window: unknown;
-    };
+  await clickWithFallback(
+    page,
+    options,
+    state,
+    'select_duration',
+    'the button that opens the recharge duration dropdown',
+    () => openDurationMenu(page),
+    (candidate) => /duration|select|range|recharge/i.test(candidate.name),
+  );
 
-    const btn = Array.from(g.document.querySelectorAll('button')).find(
-      (item) => item.innerText.trim() === 'Select duration',
-    );
-    if (!btn) throw new Error('DURATION_BUTTON_NOT_FOUND');
-
-    const ev = { bubbles: true, cancelable: true, view: g.window };
-    btn.dispatchEvent(new g.PointerEvent('pointerdown', ev));
-    btn.dispatchEvent(new g.MouseEvent('mousedown', ev));
-    btn.dispatchEvent(new g.PointerEvent('pointerup', ev));
-    btn.dispatchEvent(new g.MouseEvent('mouseup', ev));
-    btn.dispatchEvent(new g.MouseEvent('click', ev));
-  });
-
-  await page.getByRole('option', { name: 'Custom Range' }).click({ timeout: 15_000 });
+  await clickWithFallback(
+    page,
+    options,
+    state,
+    'select_custom_range',
+    'the "Custom Range" option inside the duration dropdown',
+    async () => {
+      await page
+        .getByRole('option', { name: /custom\s*range/i })
+        .first()
+        .click({ timeout: 10_000 });
+    },
+    (candidate) => /custom|range/i.test(candidate.name),
+  );
 
   // ---- Pick the end date (start is pre-selected from current expiry) ------
   const endDay = `${end.getMonth() + 1}/${end.getDate()}/${end.getFullYear()}`;
-  const endButton = page.locator(`button[data-day="${endDay}"]`).first();
-  let visible = await endButton.count();
-  if (!visible) {
-    // Move one month forward if the date is outside the visible calendar.
-    const next = page.locator('button:has-text("›"), button[aria-label*="next" i]').first();
-    await next.click({ timeout: 5_000 }).catch(() => undefined);
-    visible = await endButton.count();
-  }
-  if (!visible) throw new Error(`END_DATE_NOT_FOUND: ${endDay}`);
 
-  await endButton.click({ timeout: 10_000 });
+  const pickEndDate = async () => {
+    const endButton = page.locator(`button[data-day="${endDay}"]`).first();
+    let visible = await endButton.count();
+
+    for (let attempt = 0; attempt < 3 && !visible; attempt += 1) {
+      const next = page
+        .locator('button:has-text("›"), button[aria-label*="next" i]')
+        .first();
+      await next.click({ timeout: 5_000 }).catch(() => undefined);
+      await page.waitForTimeout(400);
+      visible = await endButton.count();
+    }
+
+    if (!visible) throw new Error(`calendar day ${endDay} not found`);
+    await endButton.click({ timeout: 10_000 });
+    // Let the panel recalculate the selected range before reading the total.
+    await page.waitForTimeout(500);
+  };
+
+  await clickWithFallback(
+    page,
+    options,
+    state,
+    'pick_end_date',
+    `the calendar day button for ${endDay} (data-day="${endDay}")`,
+    pickEndDate,
+    (candidate) =>
+      candidate.dataDay
+        ? candidate.dataDay === endDay
+        : candidate.name.includes(endDay) || candidate.name === String(end.getDate()),
+  );
 
   const periodText = await page.locator('body').innerText();
-  const totalMatch = periodText.match(/TOTAL DURATION\s*\n?\s*(\d+)\s*DAYS/i);
-  if (!totalMatch || Number(totalMatch[1]) !== options.days) {
+  const totalDays = await readValueWithFallback(
+    page,
+    options,
+    state,
+    'days',
+    'verify_total_duration',
+    'the total duration in days shown for the selected recharge range',
+    () => findDays(periodText),
+    normalizeDays,
+  );
+
+  if (Number(totalDays) !== options.days) {
     throw new Error(
-      `DURATION_MISMATCH: expected ${options.days}, got ${totalMatch?.[1] ?? 'none'}`,
+      `DURATION_MISMATCH: expected ${options.days}, got ${totalDays}`,
     );
   }
 
-  await page.getByRole('button', { name: 'Apply Range' }).click({ timeout: 10_000 });
+  await clickWithFallback(
+    page,
+    options,
+    state,
+    'apply_range',
+    'the button that applies the selected custom recharge range',
+    async () => {
+      await page
+        .getByRole('button', { name: /apply\s*range/i })
+        .first()
+        .click({ timeout: 10_000 });
+    },
+    (candidate) =>
+      /apply|range|update|save/i.test(candidate.name) &&
+      !/cancel|close|back/i.test(candidate.name),
+  );
   await page.waitForLoadState('networkidle', { timeout: 20_000 }).catch(() => undefined);
 
   // ---- Verify deduction amount & balance ---------------------------------
   const appliedText = await page.locator('body').innerText();
-  const deduction = parseMoney(appliedText, /DEDUCTABLE AMOUNT\s*\n?\s*([0-9.,]+)\s*BDT/i);
-  if (deduction === null || deduction <= 0) {
+  const deductionText = await readValueWithFallback(
+    page,
+    options,
+    state,
+    'money',
+    'read_deduction_amount',
+    'the deductable amount in BDT shown on the recharge form',
+    () =>
+      parseMoney(appliedText, [
+        /DEDUCTABLE\s+AMOUNT\s*[\n:]*\s*([0-9.,]+)\s*BDT/i,
+        /DEDUCTIBLE\s+AMOUNT\s*[\n:]*\s*([0-9.,]+)\s*BDT/i,
+        /DEDUCTION\s+AMOUNT\s*[\n:]*\s*([0-9.,]+)\s*BDT/i,
+      ])?.toString() ?? null,
+    normalizeMoney,
+  );
+
+  const deduction = Number(deductionText);
+  if (!Number.isFinite(deduction) || deduction <= 0) {
     throw new Error('DEDUCTION_AMOUNT_MISSING');
   }
   if (balance !== null && deduction > balance) {
     throw new Error(
       `INSUFFICIENT_UPSTREAM_BALANCE: need ${deduction}, available ${balance}`,
     );
+  }
+
+  // Final safety checks immediately before the irreversible action.
+  const finalText = await page.locator('body').innerText();
+  const finalDays = findDays(finalText);
+  if (finalDays !== null && Number(finalDays) !== options.days) {
+    throw new Error(`DURATION_CHANGED_BEFORE_CONFIRM: ${finalDays}`);
+  }
+  const finalDeduction = parseMoney(finalText, [
+    /DEDUCTABLE\s+AMOUNT\s*[\n:]*\s*([0-9.,]+)\s*BDT/i,
+    /DEDUCTIBLE\s+AMOUNT\s*[\n:]*\s*([0-9.,]+)\s*BDT/i,
+  ]);
+  if (finalDeduction !== null && Math.abs(finalDeduction - deduction) > 0.01) {
+    throw new Error(
+      `DEDUCTION_CHANGED_BEFORE_CONFIRM: expected ${deduction}, got ${finalDeduction}`,
+    );
+  }
+  if (!finalText.includes(options.panelUsername) && !inputValues.includes(options.panelUsername)) {
+    throw new Error('USERNAME_MISMATCH_BEFORE_CONFIRM');
+  }
+
+  // ---- Final mode guard: the admin may have switched modes mid-job --------
+  if (options.assertExecutionAllowed) {
+    const allowed = await options
+      .assertExecutionAllowed()
+      .catch(() => false);
+    if (!allowed) {
+      throw new Error('EXECUTION_MODE_CHANGED_BEFORE_CONFIRM');
+    }
   }
 
   // ---- Confirm and wait for the real API response -------------------------
@@ -163,9 +586,24 @@ async function performRecharge(
     )
     .catch(() => null);
 
-  await page.getByRole('button', { name: 'Confirm Recharge' }).click({ timeout: 10_000 });
-  const response = await responsePromise;
+  await clickWithFallback(
+    page,
+    options,
+    state,
+    'confirm_recharge',
+    'the final "Confirm Recharge" button (the action that performs the recharge)',
+    async () => {
+      await page
+        .getByRole('button', { name: /confirm\s*recharge/i })
+        .first()
+        .click({ timeout: 10_000 });
+    },
+    (candidate) =>
+      /confirm|submit|proceed/i.test(candidate.name) &&
+      !/cancel|close|back|delete/i.test(candidate.name),
+  );
 
+  const response = await responsePromise;
   if (!response) throw new Error('RECHARGE_NO_RESPONSE');
   if (response.status() < 200 || response.status() >= 300) {
     let body = '';
@@ -180,7 +618,7 @@ async function performRecharge(
   await page.waitForLoadState('networkidle', { timeout: 20_000 }).catch(() => undefined);
   const afterText = await page.locator('body').innerText();
   const afterMatch = afterText.match(
-    /CURRENT EXPIRE DATE\s*\n?\s*([0-9]{2} [A-Za-z]{3} [0-9]{4}(?: [0-9]{2}:[0-9]{2} [AP]M)?)/i,
+    /CURRENT\s+EXPIRE\s+DATE\s*[\n:]*\s*([0-9]{1,2} [A-Za-z]{3,9} [0-9]{4}(?:[ ,]+[0-9]{1,2}:[0-9]{2}\s?[AP]M)?)/i,
   );
 
   return {
@@ -189,5 +627,6 @@ async function performRecharge(
     availableBalance: balance,
     expireBefore,
     expireAfter: afterMatch?.[1] ?? null,
+    usedLlmFallback: state.usedLlmFallback,
   };
 }

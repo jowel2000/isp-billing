@@ -365,3 +365,267 @@ html[data-theme='dark'] .live-error {
   color: #fda4af;
 }
 
+/* ---- AI control center ------------------------------------------------ */
+
+.demo-badge.purple {
+  background: rgba(139, 92, 246, 0.14);
+  color: #7c3aed;
+  border-color: rgba(139, 92, 246, 0.35);
+}
+
+html[data-theme='dark'] .demo-badge.purple {
+  color: #c4b5fd;
+}
+
+.ai-banner {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  margin-bottom: 16px;
+  padding: 16px 18px;
+  border: 1px solid #fda4af;
+  border-radius: 16px;
+  background: #fff1f2;
+  color: #9f1239;
+  box-shadow: 0 10px 30px rgba(190, 18, 60, 0.08);
+}
+
+.ai-banner strong {
+  display: block;
+  font-size: 0.82rem;
+  line-height: 1.55;
+}
+
+.ai-banner p {
+  margin: 7px 0 0;
+  font-size: 0.74rem;
+  line-height: 1.6;
+}
+
+.ai-banner .ai-banner-meta {
+  color: #be123c;
+  opacity: 0.85;
+  font-size: 0.68rem;
+  word-break: break-word;
+}
+
+.ai-banner .demo-btn {
+  margin-top: 10px;
+}
+
+.ai-banner-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  flex: none;
+  border-radius: 12px;
+  background: rgba(190, 18, 60, 0.12);
+  color: #be123c;
+}
+
+html[data-theme='dark'] .ai-banner {
+  background: rgba(190, 18, 60, 0.16);
+  border-color: rgba(251, 113, 133, 0.45);
+  color: #fecdd3;
+}
+
+html[data-theme='dark'] .ai-banner .ai-banner-meta {
+  color: #fda4af;
+}
+
+.ai-plan-card.active {
+  border-color: rgba(139, 92, 246, 0.45);
+}
+
+.ai-plan-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 10px;
+}
+
+.ai-plan-foot .demo-cell-sub {
+  margin: 0;
+  max-width: 46ch;
+}
+
+.ai-plan-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+
+.ai-switch {
+  position: relative;
+  width: 48px;
+  height: 26px;
+  flex: none;
+  padding: 0;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  background: #e2e8f0;
+  cursor: pointer;
+  transition: background 0.18s ease, border-color 0.18s ease;
+}
+
+.ai-switch span {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.25);
+  transition: transform 0.18s ease;
+}
+
+.ai-switch.on {
+  background: #7c3aed;
+  border-color: #7c3aed;
+}
+
+.ai-switch.on span {
+  transform: translateX(22px);
+}
+
+.ai-switch:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+html[data-theme='dark'] .ai-switch {
+  background: #1e293b;
+  border-color: #334155;
+}
+
+html[data-theme='dark'] .ai-switch.on {
+  background: #8b5cf6;
+  border-color: #8b5cf6;
+}
+
+html[data-theme='dark'] .ai-switch span {
+  background: #f8fafc;
+}
+
+.ai-key-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ai-key-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.ai-status-list {
+  display: grid;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.ai-status-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  font-size: 0.72rem;
+  line-height: 1.45;
+}
+
+.ai-status-row span {
+  color: #94a3b8;
+}
+
+.ai-status-row strong {
+  font-weight: 600;
+  color: inherit;
+}
+
+.ai-safety {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 7px;
+  color: #64748b;
+  font-size: 0.7rem;
+  line-height: 1.55;
+}
+
+html[data-theme='dark'] .ai-safety {
+  color: #94a3b8;
+}
+
+.ai-global-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 24px 0;
+  padding: 10px 14px;
+  border: 1px solid #fda4af;
+  border-radius: 12px;
+  background: #fff1f2;
+  color: #9f1239;
+  font-size: 0.7rem;
+  line-height: 1.5;
+}
+
+.ai-global-banner > div {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ai-global-banner strong {
+  font-size: 0.73rem;
+}
+
+.ai-global-link {
+  flex: none;
+  padding: 5px 10px;
+  border: 1px solid #fda4af;
+  border-radius: 8px;
+  color: #9f1239;
+  font-size: 0.68rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.ai-global-link:hover {
+  background: rgba(190, 18, 60, 0.08);
+}
+
+html[data-theme='dark'] .ai-global-banner {
+  background: rgba(190, 18, 60, 0.16);
+  border-color: rgba(251, 113, 133, 0.45);
+  color: #fecdd3;
+}
+
+html[data-theme='dark'] .ai-global-link {
+  border-color: rgba(251, 113, 133, 0.45);
+  color: #fecdd3;
+}
+
+@media (max-width: 720px) {
+  .ai-plan-foot {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .ai-global-banner {
+    align-items: flex-start;
+    margin: 10px 12px 0;
+  }
+
+  .ai-global-banner > svg {
+    margin-top: 2px;
+  }
+}
+

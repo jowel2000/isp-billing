@@ -33,7 +33,8 @@ export type IconName =
   | 'image'
   | 'sun'
   | 'moon'
-  | 'edit';
+  | 'edit'
+  | 'sparkles';
 
 const paths: Record<IconName, ReactNode> = {
   grid: (
@@ -247,6 +248,12 @@ const paths: Record<IconName, ReactNode> = {
     <>
       <path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
       <path d="m15 5 4 4" />
+    </>
+  ),
+  sparkles: (
+    <>
+      <path d="M12 3.5 13.7 8l4.5 1.7-4.5 1.7L12 16l-1.7-4.6L5.8 9.7 10.3 8Z" />
+      <path d="M18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8Z" />
     </>
   ),
 };

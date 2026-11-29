@@ -11,9 +11,11 @@ import {
   TriangleApiError,
   TriangleClient,
   UpstreamBusinessError,
+  UpstreamUiChangedError,
   browserLogin,
   browserRecharge,
 } from '@isp/adapter-triangle';
+import { AiPlanService } from '../ai/ai-plan.service';
 import { decryptString, encryptString } from '../common/crypto';
 import { extractOtpCode } from '../webhooks/sms-parser.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -119,6 +121,7 @@ export class UpstreamSyncService implements OnModuleInit {
     private readonly syncStatus: SyncStatusService,
     private readonly otpWindows: OtpWindowService,
     private readonly executionMode: ExecutionModeService,
+    private readonly aiPlan: AiPlanService,
   ) {}
 
   onModuleInit() {
@@ -1578,6 +1581,13 @@ export class UpstreamSyncService implements OnModuleInit {
     }
 
     for (const job of jobs) {
+      // Re-check immediately before every recharge: a switch to AI must stop
+      // the API worker even in the middle of a batch.
+      if ((await this.executionMode.getMode(tenantId)) !== 'api') {
+        result.errors.push('MODE_CHANGED_TO_AI');
+        break;
+      }
+
       result.processed += 1;
       const uuid = job.client?.upstreamUuid;
       const days = job.durationDays;
@@ -1652,6 +1662,18 @@ export class UpstreamSyncService implements OnModuleInit {
       return result;
     }
 
+    // SAFETY: LLM plan must never execute without an operational key. Jobs
+    // stay queued (not failed) so they resume after the admin renews the plan.
+    const startingPlan = await this.aiPlan.getPlan(tenantId);
+    if (startingPlan === 'llm') {
+      const check = await this.aiPlan.validateKey(tenantId);
+      if (check.status !== 'ok') {
+        result.errors.push(`LLM_UNAVAILABLE (${check.status})`);
+        this.logger.warn(`AI recharge paused: LLM ${check.status} — ${check.message}`);
+        return result;
+      }
+    }
+
     if (this.busy.has(`ai:${tenantId}`)) {
       result.errors.push('AI_WORKER_BUSY');
       return result;
@@ -1681,6 +1703,17 @@ export class UpstreamSyncService implements OnModuleInit {
           result.errors.push('MODE_CHANGED_TO_API');
           break;
         }
+
+        // Re-read per job: an earlier job may have auto-failed over to LLM.
+        let activePlan = await this.aiPlan.getPlan(tenantId);
+        if (activePlan === 'llm') {
+          const check = await this.aiPlan.validateKey(tenantId);
+          if (check.status !== 'ok') {
+            result.errors.push(`LLM_UNAVAILABLE (${check.status})`);
+            break;
+          }
+        }
+
         result.processed += 1;
 
         const uuid = job.client?.upstreamUuid;
@@ -1711,10 +1744,54 @@ export class UpstreamSyncService implements OnModuleInit {
             panelUsername,
             days,
             headless: this.config.get<string>('PLAYWRIGHT_HEADLESS') !== 'false',
-            timeoutMs: 240_000,
+            timeoutMs: 300_000,
             getOtp: () => this.waitForOtpFromDb(tenantId, startedAt),
             onProgress: async (step, message) => {
               this.logger.log(`[AI recharge ${job.id}] ${step}: ${message}`);
+            },
+            fallback: {
+              // Only this callback may switch the persisted plan. It happens
+              // once, is audited, and the same browser session continues.
+              onUiChanged: async ({ step, error }) => {
+                if (activePlan === 'llm') return true;
+
+                const outcome = await this.aiPlan.failoverToLlm(tenantId, {
+                  jobId: job.id,
+                  step,
+                  error,
+                });
+                activePlan = 'llm';
+
+                await this.prisma.rechargeJob
+                  .update({
+                    where: { id: job.id },
+                    data: {
+                      lastError: `UI_CHANGED@${step}: auto-switched to LLM fallback`,
+                    },
+                  })
+                  .catch(() => undefined);
+
+                if (outcome.status !== 'ok') {
+                  this.logger.warn(
+                    `[AI recharge ${job.id}] failover blocked: LLM ${outcome.status} — ${outcome.message}`,
+                  );
+                  return false;
+                }
+
+                this.logger.warn(
+                  `[AI recharge ${job.id}] upstream UI changed at ${step}; continuing via LLM`,
+                );
+                return true;
+              },
+              resolveElement: (request) =>
+                this.aiPlan.resolveElement(tenantId, request),
+              resolveValue: (request) => this.aiPlan.extractValue(tenantId, request),
+            },
+            // Last-moment guard before the irreversible click: master mode and
+            // the plan used by this job must still match.
+            assertExecutionAllowed: async () => {
+              if ((await this.executionMode.getMode(tenantId)) !== 'ai') return false;
+              return (await this.aiPlan.getPlan(tenantId)) === activePlan;
             },
           });
 
@@ -1724,19 +1801,30 @@ export class UpstreamSyncService implements OnModuleInit {
             data: {
               status: 'completed',
               attempts: { increment: 1 },
-              upstreamRef: JSON.stringify(details).slice(0, 500),
+              lastError: null,
+              upstreamRef: JSON.stringify({ ...details, plan: activePlan }).slice(0, 500),
             },
           });
           result.succeeded += 1;
         } catch (error) {
           const message = (error as Error).message;
+          const uiChanged =
+            error instanceof UpstreamUiChangedError ||
+            /UPSTREAM_UI_CHANGED/.test(message);
+          const llmBlocked =
+            /LLM_UNAVAILABLE|LLM fallback unavailable|failover blocked|invalid_key|no_credit|rate_limited/i.test(
+              message,
+            );
           const transient =
-            /OTP_NOT_RECEIVED|TIMEOUT|NETWORK|NO_RESPONSE|MODE_CHANGED/i.test(message) ||
-            /ECONN|ENOTFOUND|EAI_AGAIN/i.test(message);
+            !uiChanged &&
+            (/OTP_NOT_RECEIVED|TIMEOUT|NETWORK|NO_RESPONSE|MODE_CHANGED/i.test(message) ||
+              /ECONN|ENOTFOUND|EAI_AGAIN/i.test(message));
+          const nextStatus = llmBlocked ? 'queued' : transient ? 'queued' : 'failed';
+
           await this.prisma.rechargeJob.update({
             where: { id: job.id },
             data: {
-              status: transient ? 'queued' : 'failed',
+              status: nextStatus,
               attempts: { increment: 1 },
               lastError: message.slice(0, 500),
             },

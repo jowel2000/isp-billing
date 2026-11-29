@@ -6,7 +6,12 @@ import { useEffect, useState } from 'react';
 import { useBranding } from '@/lib/branding';
 import { useI18n } from '@/lib/i18n';
 import { useLiveAuth } from '@/lib/live-auth';
-import { getSyncStatus, liveFetch } from '@/lib/live-api';
+import {
+  getAiStatus,
+  getSyncStatus,
+  liveFetch,
+  type AiStatus,
+} from '@/lib/live-api';
 import { BrandMark } from './brand-mark';
 import { Icon, IconName } from './icon';
 import { LanguageSwitcher } from './language-switcher';
@@ -82,6 +87,12 @@ const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
         roles: ['super_admin'],
       },
       {
+        href: '/ai',
+        label: 'nav.ai',
+        icon: 'sparkles',
+        roles: ['super_admin'],
+      },
+      {
         href: '/branding',
         label: 'nav.branding',
         icon: 'image',
@@ -105,6 +116,7 @@ const PAGE_TITLES: Record<string, string> = {
   '/users': 'page.users',
   '/activity-logs': 'page.activityLogs',
   '/errors': 'page.errors',
+  '/ai': 'page.ai',
   '/mobile-banking': 'page.mobileBanking',
   '/branding': 'page.branding',
   '/settings': 'page.settings',
@@ -144,6 +156,7 @@ export function LiveShell({ children }: { children: React.ReactNode }) {
     'idle' | 'refreshing' | 'done' | 'otp' | 'error'
   >('idle');
   const [cooldownSeconds, setCooldownSeconds] = useState(0);
+  const [aiStatus, setAiStatus] = useState<AiStatus | null>(null);
 
   // Strict role check (frontend): Super Admin / Admin / Staff only.
   const canRefresh = user ? REFRESH_ROLES.includes(user.role) : false;
@@ -208,7 +221,37 @@ export function LiveShell({ children }: { children: React.ReactNode }) {
     };
   }, [canRefresh]);
 
+  // Super Admin sees a global warning when LLM is active without a working key
+  // (for example after an automatic UI-change failover during a recharge).
+  useEffect(() => {
+    if (!user || user.role !== 'super_admin') {
+      setAiStatus(null);
+      return;
+    }
+
+    let active = true;
+    const tick = async () => {
+      try {
+        const next = await getAiStatus();
+        if (active) setAiStatus(next);
+      } catch {
+        // Keep the last known state; the AI page shows detailed errors.
+      }
+    };
+
+    void tick();
+    const timer = setInterval(tick, 60_000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [user]);
+
   if (!user) return null;
+
+  const aiWarning =
+    aiStatus?.plan === 'llm' &&
+    (!aiStatus.hasKey || aiStatus.lastStatus !== 'ok');
 
   const title = t(PAGE_TITLES[pathname] || 'page.dashboard');
   const roleLabel = ROLE_LABELS[user.role] || user.role;
@@ -359,6 +402,25 @@ export function LiveShell({ children }: { children: React.ReactNode }) {
             </button>
           </div>
         </header>
+
+        {aiWarning ? (
+          <div className="ai-global-banner" role="alert">
+            <Icon name="alert" size={16} />
+            <div>
+              <strong>
+                Your AI API package/recharge is not purchased or is inactive. Please
+                purchase/renew it to continue.
+              </strong>
+              <span>
+                আপনার AI API প্যাকেজ/রিচার্জ কেনা হয়নি বা নিষ্ক্রিয়। LLM recharge
+                বন্ধ আছে।
+              </span>
+            </div>
+            <Link href="/ai" className="ai-global-link">
+              Configure
+            </Link>
+          </div>
+        ) : null}
 
         <main className="demo-content">{children}</main>
       </div>

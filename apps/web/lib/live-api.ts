@@ -944,6 +944,71 @@ export function setExecutionMode(mode: 'api' | 'ai') {
   });
 }
 
+export type AiPlan = 'playwright' | 'llm';
+export type LlmStatus =
+  | 'ok'
+  | 'missing'
+  | 'invalid_key'
+  | 'no_credit'
+  | 'rate_limited'
+  | 'unknown';
+
+export interface AiStatus {
+  plan: AiPlan;
+  hasKey: boolean;
+  baseUrl: string;
+  model: string;
+  lastStatus: LlmStatus;
+  lastCheckedAt: string | null;
+  lastError: string | null;
+}
+
+export interface AiPlanUpdateResult {
+  plan: AiPlan;
+  previous: AiPlan;
+  check: { status: LlmStatus; message: string } | null;
+  status: AiStatus;
+}
+
+export interface LlmKeyCheck {
+  status: LlmStatus;
+  httpStatus: number | null;
+  message: string;
+}
+
+export function getAiStatus() {
+  return liveFetch<AiStatus>('/ai/status');
+}
+
+export function setAiPlan(plan: AiPlan) {
+  return liveFetch<AiPlanUpdateResult>('/ai/plan', {
+    method: 'PUT',
+    body: JSON.stringify({ plan }),
+  });
+}
+
+export function saveLlmKey(payload: {
+  apiKey: string;
+  baseUrl?: string;
+  model?: string;
+}) {
+  return liveFetch<{ check: LlmKeyCheck; status: AiStatus }>('/ai/llm-key', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function validateLlmKey() {
+  return liveFetch<LlmKeyCheck>('/ai/llm-key/validate', {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
+
+export function deleteLlmKey() {
+  return liveFetch<AiStatus>('/ai/llm-key', { method: 'DELETE' });
+}
+
 export function createPackage(payload: Record<string, unknown>) {
   return liveFetch<ApiPackage>('/packages', {
     method: 'POST',
