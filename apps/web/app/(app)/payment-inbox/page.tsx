@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { Icon } from '@/components/icon';
+import { PaginationBar, type PageSize } from '@/components/pagination-bar';
 import { useLiveAuth } from '@/lib/live-auth';
 import {
   displayStatus,
@@ -25,7 +26,10 @@ const FILTERS = [
 export default function PaymentInboxPage() {
   const { user } = useLiveAuth();
   const [status, setStatus] = useState('');
+  const [search, setSearch] = useState('');
+  const [debounced, setDebounced] = useState('');
   const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState<PageSize>(10);
   const [rows, setRows] = useState<SmsInboundRecord[]>([]);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
@@ -43,17 +47,50 @@ export default function PaymentInboxPage() {
     setLoading(true);
     setError('');
     try {
-      const result = await getSmsInbound({ page, limit: 20, status });
-      setRows(result.data);
-      setTotal(result.total);
-      setTotalPages(Math.max(1, result.totalPages));
+      if (limit === 'all') {
+        const collected: SmsInboundRecord[] = [];
+        let current = 1;
+        let pages = 1;
+        do {
+          const result = await getSmsInbound({
+            page: current,
+            limit: 500,
+            status,
+            search: debounced || undefined,
+          });
+          collected.push(...result.data);
+          pages = Math.max(1, result.totalPages);
+          if (current === 1) setTotal(result.total);
+          current += 1;
+        } while (current <= pages);
+        setRows(collected);
+        setTotalPages(1);
+      } else {
+        const result = await getSmsInbound({
+          page,
+          limit: Number(limit),
+          status,
+          search: debounced || undefined,
+        });
+        setRows(result.data);
+        setTotal(result.total);
+        setTotalPages(Math.max(1, result.totalPages));
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'SMS inbox লোড করা যায়নি');
       setRows([]);
     } finally {
       setLoading(false);
     }
-  }, [canView, page, status]);
+  }, [canView, page, limit, status, debounced]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setPage(1);
+      setDebounced(search.trim());
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [search]);
 
   useEffect(() => {
     load();
@@ -135,6 +172,15 @@ export default function PaymentInboxPage() {
 
       <article className="demo-card">
         <div className="demo-card-head">
+          <div className="demo-toolbar" style={{ width: '100%' }}>
+            <div className="demo-search-input">
+              <Icon name="search" size={15} />
+              <input
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Sender, Trx, Reference বা SMS…"
+              />
+            </div>
           <div className="demo-tabs">
             {FILTERS.map((item) => (
               <button
@@ -149,6 +195,7 @@ export default function PaymentInboxPage() {
                 {item.label}
               </button>
             ))}
+          </div>
           </div>
         </div>
 
@@ -218,29 +265,17 @@ export default function PaymentInboxPage() {
                 {rows.find((row) => row.id === expanded)?.body ?? ''}
               </div>
             ) : null}
-            <div className="demo-pagination">
-              <span>
-                Page {page} of {totalPages} · {total} SMS
-              </span>
-              <div className="demo-pagination-actions">
-                <button
-                  className="demo-page-btn"
-                  type="button"
-                  disabled={page <= 1}
-                  onClick={() => setPage(Math.max(1, page - 1))}
-                >
-                  Previous
-                </button>
-                <button
-                  className="demo-page-btn"
-                  type="button"
-                  disabled={page >= totalPages}
-                  onClick={() => setPage(Math.min(totalPages, page + 1))}
-                >
-                  Next
-                </button>
-              </div>
-            </div>
+            <PaginationBar
+              page={page}
+              totalPages={totalPages}
+              total={total}
+              limit={limit}
+              onPageChange={setPage}
+              onLimitChange={(value) => {
+                setLimit(value);
+                setPage(1);
+              }}
+            />
           </>
         )}
       </article>

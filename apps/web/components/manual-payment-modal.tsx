@@ -1,17 +1,17 @@
 'use client';
 
 import { FormEvent, useEffect, useState } from 'react';
-import type { ApiClient, ApiInvoice } from '@/lib/live-api';
+import type { ApiInvoice } from '@/lib/live-api';
 import { createPayment, formatPaisa, getInvoices } from '@/lib/live-api';
+import { ClientSearchSelect } from './client-search-select';
 import { Icon } from './icon';
 
 interface ManualPaymentModalProps {
-  clients: ApiClient[];
   onClose: () => void;
   onSaved: (message: string) => void;
 }
 
-export function ManualPaymentModal({ clients, onClose, onSaved }: ManualPaymentModalProps) {
+export function ManualPaymentModal({ onClose, onSaved }: ManualPaymentModalProps) {
   const [clientId, setClientId] = useState('');
   const [invoiceId, setInvoiceId] = useState('');
   const [method, setMethod] = useState<'cash' | 'bkash'>('cash');
@@ -102,24 +102,16 @@ export function ManualPaymentModal({ clients, onClose, onSaved }: ManualPaymentM
         <form onSubmit={onSubmit}>
           <div className="live-form-grid">
             <div className="live-field full">
-              <label htmlFor="pay-client">ক্লায়েন্ট *</label>
-              <select
-                id="pay-client"
+              <label>ক্লায়েন্ট *</label>
+              <ClientSearchSelect
                 value={clientId}
-                onChange={(event) => {
-                  setClientId(event.target.value);
+                onChange={(client) => {
+                  setClientId(client?.id ?? '');
                   setInvoiceId('');
                   setAmountTaka('');
                 }}
-                required
-              >
-                <option value="">— ক্লায়েন্ট নির্বাচন করুন —</option>
-                {clients.map((client) => (
-                  <option key={client.id} value={client.id}>
-                    {client.name} · {client.publicId} · {client.mobile}
-                  </option>
-                ))}
-              </select>
+                placeholder="নাম / Client ID / Username / মোবাইল…"
+              />
             </div>
 
             <div className="live-field">

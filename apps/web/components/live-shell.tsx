@@ -54,6 +54,18 @@ const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
         permission: 'settings.payment',
       },
       { href: '/clients', label: 'nav.clients', icon: 'users' },
+      {
+        href: '/package-changes',
+        label: 'nav.packageChanges',
+        icon: 'package',
+        permission: 'package_change.request',
+      },
+      {
+        href: '/tickets',
+        label: 'nav.tickets',
+        icon: 'alert',
+        permission: 'tickets.view',
+      },
       { href: '/payments', label: 'nav.payments', icon: 'wallet' },
       { href: '/invoices', label: 'nav.invoices', icon: 'invoice' },
       {
@@ -89,6 +101,12 @@ const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
         roles: ['super_admin'],
       },
       {
+        href: '/error-logs',
+        label: 'nav.errorLogs',
+        icon: 'alert',
+        roles: ['super_admin'],
+      },
+      {
         href: '/ai',
         label: 'nav.ai',
         icon: 'sparkles',
@@ -118,6 +136,9 @@ const PAGE_TITLES: Record<string, string> = {
   '/users': 'page.users',
   '/activity-logs': 'page.activityLogs',
   '/errors': 'page.errors',
+  '/error-logs': 'page.errorLogs',
+  '/tickets': 'page.tickets',
+  '/package-changes': 'page.packageChanges',
   '/ai': 'page.ai',
   '/mobile-banking': 'page.mobileBanking',
   '/branding': 'page.branding',

@@ -631,6 +631,69 @@ export default function AiControlPage() {
                     </button>
                   ) : null}
                 </div>
+
+                {status?.hasKey ? (
+                  <div className="profile-section" style={{ marginTop: 16 }}>
+                    <div className="demo-card-head" style={{ marginBottom: 8 }}>
+                      <div>
+                        <h4 style={{ margin: 0 }}>Saved Configuration</h4>
+                        <p className="demo-cell-sub" style={{ margin: '3px 0 0' }}>
+                          যাচাই করুন ঠিক কী save হয়েছে
+                        </p>
+                      </div>
+                      <button
+                        className="demo-btn ghost sm"
+                        type="button"
+                        onClick={() => {
+                          setShowKeyForm(true);
+                          window.setTimeout(
+                            () => document.getElementById('llm-api-key')?.focus(),
+                            50,
+                          );
+                        }}
+                      >
+                        <Icon name="edit" size={13} /> Edit
+                      </button>
+                    </div>
+                    <div className="profile-row">
+                      <span className="profile-label">Provider</span>
+                      <span className="profile-value">
+                        {PROVIDERS.find((item) => item.value === status.provider)?.label ??
+                          status.provider}
+                      </span>
+                    </div>
+                    <div className="profile-row">
+                      <span className="profile-label">API Key</span>
+                      <span className="profile-value mono" data-no-translate>
+                        {status.apiKeyPreview ?? '••••••••'}
+                      </span>
+                    </div>
+                    <div className="profile-row">
+                      <span className="profile-label">Base URL</span>
+                      <span className="profile-value mono" data-no-translate>
+                        {status.baseUrl}
+                      </span>
+                    </div>
+                    <div className="profile-row">
+                      <span className="profile-label">Model</span>
+                      <span className="profile-value mono" data-no-translate>
+                        {status.model}
+                      </span>
+                    </div>
+                    {status.provider !== 'openai' ? (
+                      <div className="profile-row">
+                        <span className="profile-label">Session</span>
+                        <span className="profile-value mono" data-no-translate>
+                          {status.session}
+                        </span>
+                      </div>
+                    ) : null}
+                    <p className="demo-cell-sub" style={{ margin: '8px 0 0' }}>
+                      Security: full API key কখনো API/UI-তে ফেরত পাঠানো হয় না; শুধু শেষ ৪ অক্ষর দেখানো হয়।
+                      পরিবর্তন করতে Edit চেপে নতুন key/base URL/model save করুন।
+                    </p>
+                  </div>
+                ) : null}
               </article>
             ) : null}
           </div>

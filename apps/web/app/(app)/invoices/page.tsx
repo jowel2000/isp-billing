@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { CreateInvoiceModal } from '@/components/create-invoice-modal';
 import { Icon } from '@/components/icon';
+import { PaginationBar, type PageSize } from '@/components/pagination-bar';
 import { useLiveAuth } from '@/lib/live-auth';
 import type { ApiClient, ApiInvoice, InvoiceSummary } from '@/lib/live-api';
 import {
@@ -18,7 +19,6 @@ import {
   waiveInvoice,
 } from '@/lib/live-api';
 
-const LIMIT = 10;
 const STATUS_TABS = [
   { label: 'All', value: '' },
   { label: 'Paid', value: 'paid' },
@@ -42,6 +42,7 @@ export default function LiveInvoicesPage() {
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState<PageSize>(10);
   const [status, setStatus] = useState('');
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -83,22 +84,42 @@ export default function LiveInvoicesPage() {
     setLoading(true);
     setError('');
     try {
-      const result = await getInvoices({
-        page,
-        limit: LIMIT,
-        status: status || undefined,
-        search: debouncedSearch || undefined,
-      });
-      setInvoices(result.data);
-      setTotal(result.total);
-      setTotalPages(Math.max(1, result.totalPages));
+      if (limit === 'all') {
+        const collected: ApiInvoice[] = [];
+        let current = 1;
+        let pages = 1;
+        do {
+          const result = await getInvoices({
+            page: current,
+            limit: 500,
+            status: status || undefined,
+            search: debouncedSearch || undefined,
+          });
+          collected.push(...result.data);
+          pages = Math.max(1, result.totalPages);
+          if (current === 1) setTotal(result.total);
+          current += 1;
+        } while (current <= pages);
+        setInvoices(collected);
+        setTotalPages(1);
+      } else {
+        const result = await getInvoices({
+          page,
+          limit: Number(limit),
+          status: status || undefined,
+          search: debouncedSearch || undefined,
+        });
+        setInvoices(result.data);
+        setTotal(result.total);
+        setTotalPages(Math.max(1, result.totalPages));
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'ইনভয়েস লোড করা যায়নি');
       setInvoices([]);
     } finally {
       setLoading(false);
     }
-  }, [page, status, debouncedSearch, reloadKey]);
+  }, [page, limit, status, debouncedSearch, reloadKey]);
 
   useEffect(() => {
     loadInvoices();
@@ -172,9 +193,6 @@ export default function LiveInvoicesPage() {
       });
     }
   }
-
-  const start = total === 0 ? 0 : (page - 1) * LIMIT + 1;
-  const end = Math.min(page * LIMIT, total);
 
   return (
     <>
@@ -350,32 +368,17 @@ export default function LiveInvoicesPage() {
               </table>
             </div>
 
-            <div className="demo-pagination">
-              <span>
-                Showing {start}–{end} of {total} invoices
-              </span>
-              <div className="demo-pagination-actions">
-                <button
-                  className="demo-page-btn"
-                  type="button"
-                  disabled={page <= 1}
-                  onClick={() => setPage((current) => Math.max(1, current - 1))}
-                >
-                  Previous
-                </button>
-                <span className="demo-page-btn active">
-                  {page} / {totalPages}
-                </span>
-                <button
-                  className="demo-page-btn"
-                  type="button"
-                  disabled={page >= totalPages}
-                  onClick={() => setPage((current) => Math.min(totalPages, current + 1))}
-                >
-                  Next
-                </button>
-              </div>
-            </div>
+            <PaginationBar
+              page={page}
+              totalPages={totalPages}
+              total={total}
+              limit={limit}
+              onPageChange={setPage}
+              onLimitChange={(value) => {
+                setLimit(value);
+                setPage(1);
+              }}
+            />
           </>
         )}
       </article>

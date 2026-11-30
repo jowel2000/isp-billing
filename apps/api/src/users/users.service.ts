@@ -54,13 +54,13 @@ export class UsersService {
           : ['staff', 'client'];
 
     const search = query.search?.trim();
-    const searchWhere = search
+    const searchWhere: any = search
       ? {
           OR: [
-            { userCode: { contains: search } },
+            { userCode: { contains: search, mode: 'insensitive' } },
             { mobile: { contains: search } },
-            { loginId: { contains: search } },
-            { name: { contains: search } },
+            { loginId: { contains: search, mode: 'insensitive' } },
+            { name: { contains: search, mode: 'insensitive' } },
           ],
         }
       : {};

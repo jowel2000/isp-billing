@@ -1,5 +1,6 @@
 import type { AuthUser } from './api';
 import { API_URL, getAccessToken, refreshSession } from './api';
+import { logFrontendError } from './error-logger';
 
 export interface ApiClient {
   id: string;
@@ -192,15 +193,37 @@ export async function liveFetch<T>(
   retry = true,
 ): Promise<T> {
   const token = getAccessToken();
+  let payload: unknown = null;
+  if (typeof options.body === 'string') {
+    try {
+      payload = JSON.parse(options.body);
+    } catch {
+      payload = options.body;
+    }
+  }
 
-  const response = await fetch(`${API_URL}${path}`, {
-    ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(options.headers || {}),
-    },
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${API_URL}${path}`, {
+      ...options,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(options.headers || {}),
+      },
+    });
+  } catch (error) {
+    void logFrontendError({
+      title: `Network error: ${path.split('?')[0]}`,
+      message: error instanceof Error ? error.message : 'Network request failed',
+      stack: error instanceof Error ? error.stack : null,
+      route: path,
+      method: options.method ?? 'GET',
+      payload,
+      severity: 'error',
+    });
+    throw error;
+  }
 
   if (response.status === 401 && retry) {
     const refreshed = await refreshSession();
@@ -221,6 +244,16 @@ export async function liveFetch<T>(
     const message = Array.isArray(data?.message)
       ? data.message.join(', ')
       : data?.message || `Request failed (${response.status})`;
+    if (response.status >= 400 && ![401, 403].includes(response.status)) {
+      void logFrontendError({
+        title: `API ${response.status}: ${path.split('?')[0]}`,
+        message,
+        route: path,
+        method: options.method ?? 'GET',
+        payload,
+        severity: response.status >= 500 ? 'error' : 'warning',
+      });
+    }
     throw new LiveApiError(message, response.status);
   }
 
@@ -456,8 +489,12 @@ export function createPayment(payload: Record<string, unknown>) {
   });
 }
 
-export function getUnmatchedPayments() {
-  return liveFetch<ApiPayment[]>('/payments/unmatched');
+export function getUnmatchedPayments(params: { page?: number; limit?: number } = {}) {
+  const query = new URLSearchParams();
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== undefined) query.set(key, String(value));
+  });
+  return liveFetch<LogPage<ApiPayment>>(`/payments/unmatched?${query.toString()}`);
 }
 
 export function refundPayment(id: string) {
@@ -598,6 +635,7 @@ export function getSmsInbound(params: {
   limit?: number;
   status?: string;
   kind?: string;
+  search?: string;
 } = {}) {
   const query = new URLSearchParams();
   Object.entries(params).forEach(([key, value]) => {
@@ -1123,6 +1161,7 @@ export interface AiStatus {
   baseUrl: string;
   model: string;
   session: string;
+  apiKeyPreview: string | null;
   lastStatus: LlmStatus;
   lastCheckedAt: string | null;
   lastError: string | null;
@@ -1281,4 +1320,281 @@ export function displayStatus(status: string): string {
     .split('_')
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(' ');
+}
+
+// ---------------------------------------------------- Package changes
+export interface PackageChangeEvent {
+  id: string;
+  requestId: string | null;
+  clientId: string;
+  eventType: string;
+  fromPackageName: string | null;
+  toPackageName: string | null;
+  actorId: string | null;
+  actorRole: string | null;
+  source: string;
+  metadata: string | null;
+  createdAt: string;
+}
+
+export interface PackageChangeRequestRecord {
+  id: string;
+  clientId: string;
+  currentPackageName: string | null;
+  currentUpstreamId: string | null;
+  targetPackageId: string;
+  targetPackageName: string;
+  targetUpstreamId: string | null;
+  rulesSnapshot: string | null;
+  status: string;
+  requestedById: string;
+  approvedById: string | null;
+  approvedAt: string | null;
+  verifiedAt: string | null;
+  completedAt: string | null;
+  lastError: string | null;
+  createdAt: string;
+  updatedAt: string;
+  client?: { id: string; name: string; publicId: string; paymentCode: string | null } | null;
+  requestedBy?: { id: string; name: string; role: { name: string } } | null;
+  approvedBy?: { id: string; name: string } | null;
+  events?: PackageChangeEvent[];
+}
+
+export interface PackageChangeContext {
+  client: {
+    id: string;
+    name: string;
+    publicId: string;
+    clientId: string;
+    mobile: string;
+    pppoeUsername: string | null;
+    upstreamUuid: string | null;
+  };
+  currentPackage: {
+    localPackageId: string | null;
+    name: string | null;
+    upstreamId: string | null;
+    source: string;
+    fetchedAt: string | null;
+  };
+  availablePackages: Array<{
+    localPackageId: string;
+    upstreamId: string | null;
+    name: string;
+    speedMbps: number | null;
+    pricePaisa: number;
+  }>;
+  rules: { source: string; text: string; restrictions: string[] };
+  session: { status: string; expiresAt: string | null };
+  pendingRequest: PackageChangeRequestRecord | null;
+}
+
+export function getPackageChangeContext(clientId?: string) {
+  const query = clientId ? `?clientId=${encodeURIComponent(clientId)}` : '';
+  return liveFetch<PackageChangeContext>(`/package-changes/context${query}`);
+}
+
+export function createPackageChange(payload: {
+  clientId?: string;
+  targetPackageId: string;
+  note?: string;
+}) {
+  return liveFetch<PackageChangeRequestRecord>('/package-changes', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getPackageChanges(params: {
+  status?: string;
+  clientId?: string;
+  page?: number;
+  limit?: number;
+} = {}) {
+  const query = new URLSearchParams();
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== undefined && value !== '') query.set(key, String(value));
+  });
+  return liveFetch<LogPage<PackageChangeRequestRecord>>(
+    `/package-changes?${query.toString()}`,
+  );
+}
+
+export function getPackageChange(id: string) {
+  return liveFetch<PackageChangeRequestRecord>(`/package-changes/${id}`);
+}
+
+export function approvePackageChange(id: string) {
+  return liveFetch<PackageChangeRequestRecord>(`/package-changes/${id}/approve`, {
+    method: 'POST',
+    body: '{}',
+  });
+}
+
+export function rejectPackageChange(id: string) {
+  return liveFetch<PackageChangeRequestRecord>(`/package-changes/${id}/reject`, {
+    method: 'POST',
+    body: '{}',
+  });
+}
+
+export function cancelPackageChange(id: string) {
+  return liveFetch<PackageChangeRequestRecord>(`/package-changes/${id}/cancel`, {
+    method: 'POST',
+    body: '{}',
+  });
+}
+
+export function getPackageChangeHistory(clientId: string) {
+  return liveFetch<PackageChangeEvent[]>(
+    `/package-changes/history/${encodeURIComponent(clientId)}`,
+  );
+}
+
+// ---------------------------------------------------- Tickets
+export type TicketStatus = 'open' | 'in_progress' | 'closed';
+
+export interface ApiTicket {
+  id: string;
+  ticketId: string;
+  clientId: string;
+  category: string;
+  priority: string;
+  description: string;
+  assignedStaffId: string | null;
+  status: TicketStatus;
+  resolutionNote: string | null;
+  resolvedAt: string | null;
+  closedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  client?: {
+    id: string;
+    name: string;
+    publicId: string;
+    paymentCode: string | null;
+    mobile: string;
+    pppoeUsername: string | null;
+  } | null;
+  assignedStaff?: { id: string; name: string; loginId: string | null; userCode: string | null } | null;
+  createdBy?: { id: string; name: string; role: { name: string } } | null;
+  notes?: Array<{
+    id: string;
+    body: string;
+    kind: string;
+    createdAt: string;
+    author?: { id: string; name: string; role: { name: string } } | null;
+  }>;
+}
+
+export function getTickets(params: {
+  status?: string;
+  priority?: string;
+  category?: string;
+  clientId?: string;
+  assignedStaffId?: string;
+  search?: string;
+  page?: number;
+  limit?: number;
+} = {}) {
+  const query = new URLSearchParams();
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== undefined && value !== '') query.set(key, String(value));
+  });
+  return liveFetch<LogPage<ApiTicket>>(`/tickets?${query.toString()}`);
+}
+
+export function getTicket(id: string) {
+  return liveFetch<ApiTicket>(`/tickets/${id}`);
+}
+
+export function createTicket(payload: {
+  clientId: string;
+  category: string;
+  priority?: string;
+  description: string;
+  assignedStaffId?: string;
+}) {
+  return liveFetch<ApiTicket>('/tickets', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateTicket(id: string, payload: Record<string, unknown>) {
+  return liveFetch<ApiTicket>(`/tickets/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function addTicketNote(id: string, body: string) {
+  return liveFetch<ApiTicket>(`/tickets/${id}/notes`, {
+    method: 'POST',
+    body: JSON.stringify({ body }),
+  });
+}
+
+export function getTicketStats() {
+  return liveFetch<{ open: number; in_progress: number; closed: number; urgent: number }>(
+    '/tickets/stats',
+  );
+}
+
+export function getAssignableStaff() {
+  return liveFetch<Array<{ id: string; name: string; loginId: string | null; userCode: string | null }>>(
+    '/tickets/assignable-staff',
+  );
+}
+
+// ---------------------------------------------------- Unified error logs
+export interface ApiErrorLog {
+  id: string;
+  tenantId: string | null;
+  source: string;
+  severity: string;
+  errorTitle: string;
+  message: string;
+  stackTrace: string | null;
+  routeOrEndpoint: string | null;
+  httpMethod: string | null;
+  requestPayload: string | null;
+  userContext: string | null;
+  isResolved: boolean;
+  resolvedAt: string | null;
+  resolvedById: string | null;
+  createdAt: string;
+}
+
+export function getErrorLogs(params: {
+  source?: string;
+  severity?: string;
+  resolved?: string;
+  search?: string;
+  page?: number;
+  limit?: number;
+} = {}) {
+  const query = new URLSearchParams();
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== undefined && value !== '') query.set(key, String(value));
+  });
+  return liveFetch<LogPage<ApiErrorLog>>(`/error-logs?${query.toString()}`);
+}
+
+export function getErrorLog(id: string) {
+  return liveFetch<ApiErrorLog>(`/error-logs/${id}`);
+}
+
+export function resolveErrorLog(id: string, resolved: boolean) {
+  return liveFetch<ApiErrorLog>(`/error-logs/${id}/resolve`, {
+    method: 'PATCH',
+    body: JSON.stringify({ resolved }),
+  });
+}
+
+export function getErrorLogStats() {
+  return liveFetch<{ total: number; unresolved: number; frontend: number; backend: number }>(
+    '/error-logs/stats',
+  );
 }

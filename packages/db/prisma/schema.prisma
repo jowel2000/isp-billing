@@ -46,6 +46,10 @@ model Tenant {
   otpRequests         OtpRequest[]
   otpWindows          OtpWindow[]
   reconciliationIssues ReconciliationIssue[]
+  packageChangeRequests PackageChangeRequest[]
+  packageChangeEvents PackageChangeEvent[]
+  tickets             Ticket[]
+  errorLogs           ErrorLog[]
 }
 
 model User {
@@ -75,6 +79,12 @@ model User {
   refreshTokens      RefreshToken[]
   auditLogs          AuditLog[]  @relation("AuditActor")
   otpResponses       OtpRequest[] @relation("OtpResponder")
+  packageChangeRequests PackageChangeRequest[] @relation("PackageChangeRequester")
+  packageChangeApprovals PackageChangeRequest[] @relation("PackageChangeApprover")
+  packageChangeEvents PackageChangeEvent[] @relation("PackageChangeEventActor")
+  ticketsAssigned    Ticket[] @relation("TicketAssignee")
+  ticketsCreated     Ticket[] @relation("TicketCreator")
+  ticketNotes        TicketNote[] @relation("TicketNoteAuthor")
 
   @@unique([tenantId, mobile])
   @@unique([tenantId, loginId])
@@ -247,6 +257,9 @@ model Client {
   rechargeJobs   RechargeJob[]
   ledgerEntries  LedgerEntry[]
   loginHistory   LoginHistory[]
+  packageChangeRequests PackageChangeRequest[]
+  packageChangeEvents PackageChangeEvent[]
+  tickets        Ticket[]
 
   @@unique([tenantId, paymentCode])
   @@index([tenantId, mobile])
@@ -798,4 +811,146 @@ model ReconciliationIssue {
   resolvedAt DateTime?
 
   @@index([tenantId, status])
+}
+
+model PackageChangeRequest {
+  id       String @id @default(cuid())
+  tenantId String
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  clientId String
+  client   Client @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  currentPackageName     String?
+  currentUpstreamId      String?
+  currentPackageSnapshot String?
+  targetPackageId        String
+  targetPackageName      String
+  targetUpstreamId       String?
+  rulesSnapshot          String?
+
+  status String @default("pending")
+
+  requestedById String
+  requestedBy   User   @relation("PackageChangeRequester", fields: [requestedById], references: [id])
+  approvedById  String?
+  approvedBy    User?  @relation("PackageChangeApprover", fields: [approvedById], references: [id])
+
+  approvedAt  DateTime?
+  verifiedAt  DateTime?
+  completedAt DateTime?
+  lastError   String?
+  upstreamSnapshot String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  events PackageChangeEvent[]
+
+  @@index([tenantId, status])
+  @@index([tenantId, clientId])
+  @@map("package_change_requests")
+}
+
+model PackageChangeEvent {
+  id       String @id @default(cuid())
+  tenantId String
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  requestId String?
+  request   PackageChangeRequest? @relation(fields: [requestId], references: [id], onDelete: SetNull)
+
+  clientId String
+  client   Client @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  eventType String
+  fromPackageName String?
+  toPackageName   String?
+  actorId   String?
+  actor     User? @relation("PackageChangeEventActor", fields: [actorId], references: [id], onDelete: SetNull)
+  actorRole String?
+  source    String
+  metadata  String?
+
+  createdAt DateTime @default(now())
+
+  @@index([tenantId, clientId, createdAt])
+  @@index([requestId, createdAt])
+  @@map("package_change_events")
+}
+
+model Ticket {
+  id       String @id @default(cuid())
+  tenantId String
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  ticketId String @map("ticket_id")
+  clientId String @map("client_id")
+  client   Client @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  category    String
+  priority    String @default("medium")
+  description String
+
+  assignedStaffId String? @map("assigned_staff_id")
+  assignedStaff   User?   @relation("TicketAssignee", fields: [assignedStaffId], references: [id], onDelete: SetNull)
+
+  status         String  @default("open")
+  resolutionNote String? @map("resolution_note")
+
+  createdById String @map("created_by")
+  createdBy   User   @relation("TicketCreator", fields: [createdById], references: [id])
+
+  resolvedAt DateTime? @map("resolved_at")
+  closedAt   DateTime? @map("closed_at")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  notes TicketNote[]
+
+  @@unique([tenantId, ticketId])
+  @@index([tenantId, status])
+  @@index([tenantId, assignedStaffId])
+  @@map("tickets")
+}
+
+model TicketNote {
+  id       String @id @default(cuid())
+  ticketId String @map("ticket_id")
+  ticket   Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  authorId String @map("author_id")
+  author   User   @relation("TicketNoteAuthor", fields: [authorId], references: [id])
+
+  body      String
+  kind      String @default("note")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([ticketId, createdAt])
+  @@map("ticket_notes")
+}
+
+model ErrorLog {
+  id       String @id @default(cuid())
+  tenantId String?
+  tenant   Tenant? @relation(fields: [tenantId], references: [id], onDelete: SetNull)
+
+  source          String
+  severity        String
+  errorTitle      String  @map("error_title")
+  message         String
+  stackTrace      String? @map("stack_trace")
+  routeOrEndpoint String? @map("route_or_endpoint")
+  httpMethod      String? @map("http_method")
+  requestPayload  String? @map("request_payload")
+  userContext     String? @map("user_context")
+
+  isResolved   Boolean   @default(false) @map("is_resolved")
+  resolvedAt   DateTime? @map("resolved_at")
+  resolvedById String?   @map("resolved_by_id")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  @@index([tenantId, createdAt])
+  @@index([source, severity, isResolved])
+  @@map("error_logs")
 }

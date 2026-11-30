@@ -3,13 +3,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Icon } from '@/components/icon';
 import { ManualPaymentModal } from '@/components/manual-payment-modal';
+import { PaginationBar, type PageSize } from '@/components/pagination-bar';
 import { useLiveAuth } from '@/lib/live-auth';
-import type { ApiClient, ApiPayment } from '@/lib/live-api';
+import type { ApiPayment } from '@/lib/live-api';
 import {
   displayStatus,
   formatDateTime,
   formatPaisa,
-  getClients,
   getCollectionReport,
   getPayments,
   refundPayment,
@@ -18,7 +18,6 @@ import {
   verifyPayment,
 } from '@/lib/live-api';
 
-const LIMIT = 10;
 const STATUS_TABS = [
   { label: 'All', value: '' },
   { label: 'Pending', value: 'pending' },
@@ -39,6 +38,7 @@ export default function LivePaymentsPage() {
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState<PageSize>(10);
   const [status, setStatus] = useState('');
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -48,7 +48,6 @@ export default function LivePaymentsPage() {
     collected: 0,
     rejected: 0,
   });
-  const [clients, setClients] = useState<ApiClient[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
@@ -79,32 +78,46 @@ export default function LivePaymentsPage() {
     return () => clearTimeout(timer);
   }, [search]);
 
-  useEffect(() => {
-    getClients({ limit: 100 })
-      .then((result) => setClients(result.data))
-      .catch(() => setClients([]));
-  }, []);
-
   const loadPayments = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      const result = await getPayments({
-        page,
-        limit: LIMIT,
-        status: status || undefined,
-        search: debouncedSearch || undefined,
-      });
-      setPayments(result.data);
-      setTotal(result.total);
-      setTotalPages(Math.max(1, result.totalPages));
+      if (limit === 'all') {
+        const collected: ApiPayment[] = [];
+        let current = 1;
+        let pages = 1;
+        do {
+          const result = await getPayments({
+            page: current,
+            limit: 500,
+            status: status || undefined,
+            search: debouncedSearch || undefined,
+          });
+          collected.push(...result.data);
+          pages = Math.max(1, result.totalPages);
+          if (current === 1) setTotal(result.total);
+          current += 1;
+        } while (current <= pages);
+        setPayments(collected);
+        setTotalPages(1);
+      } else {
+        const result = await getPayments({
+          page,
+          limit: Number(limit),
+          status: status || undefined,
+          search: debouncedSearch || undefined,
+        });
+        setPayments(result.data);
+        setTotal(result.total);
+        setTotalPages(Math.max(1, result.totalPages));
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'পেমেন্ট লিস্ট লোড করা যায়নি');
       setPayments([]);
     } finally {
       setLoading(false);
     }
-  }, [page, status, debouncedSearch, reloadKey]);
+  }, [page, limit, status, debouncedSearch, reloadKey]);
 
   useEffect(() => {
     loadPayments();
@@ -187,9 +200,6 @@ export default function LivePaymentsPage() {
       });
     }
   }
-
-  const start = total === 0 ? 0 : (page - 1) * LIMIT + 1;
-  const end = Math.min(page * LIMIT, total);
 
   return (
     <>
@@ -403,32 +413,17 @@ export default function LivePaymentsPage() {
               </table>
             </div>
 
-            <div className="demo-pagination">
-              <span>
-                Showing {start}–{end} of {total} payments
-              </span>
-              <div className="demo-pagination-actions">
-                <button
-                  className="demo-page-btn"
-                  type="button"
-                  disabled={page <= 1}
-                  onClick={() => setPage((current) => Math.max(1, current - 1))}
-                >
-                  Previous
-                </button>
-                <span className="demo-page-btn active">
-                  {page} / {totalPages}
-                </span>
-                <button
-                  className="demo-page-btn"
-                  type="button"
-                  disabled={page >= totalPages}
-                  onClick={() => setPage((current) => Math.min(totalPages, current + 1))}
-                >
-                  Next
-                </button>
-              </div>
-            </div>
+            <PaginationBar
+              page={page}
+              totalPages={totalPages}
+              total={total}
+              limit={limit}
+              onPageChange={setPage}
+              onLimitChange={(value) => {
+                setLimit(value);
+                setPage(1);
+              }}
+            />
           </>
         )}
       </article>
@@ -441,7 +436,6 @@ export default function LivePaymentsPage() {
 
       {manualOpen ? (
         <ManualPaymentModal
-          clients={clients}
           onClose={() => setManualOpen(false)}
           onSaved={(message) => {
             setManualOpen(false);

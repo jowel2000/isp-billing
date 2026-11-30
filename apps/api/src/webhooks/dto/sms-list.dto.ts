@@ -12,7 +12,7 @@ export class SmsListDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
-  @Max(100)
+  @Max(500)
   limit?: number = 20;
 
   @IsOptional()
@@ -22,4 +22,8 @@ export class SmsListDto {
   @IsOptional()
   @IsString()
   kind?: string;
+
+  @IsOptional()
+  @IsString()
+  search?: string;
 }

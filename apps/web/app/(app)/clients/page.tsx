@@ -6,7 +6,9 @@ import { ClientFormModal } from '@/components/client-form-modal';
 import { ClientHistoryModal } from '@/components/client-history-modal';
 import { ClientPasswordModal } from '@/components/client-password-modal';
 import { ClientProfileModal } from '@/components/client-profile-modal';
+import { PackageChangeModal } from '@/components/package-change-modal';
 import { Icon } from '@/components/icon';
+import type { PageSize } from '@/components/pagination-bar';
 import { useLiveAuth } from '@/lib/live-auth';
 import { beginImpersonation } from '@/lib/impersonation';
 import type {
@@ -33,7 +35,7 @@ import {
 } from '@/lib/live-api';
 
 const DEFAULT_LIMIT = 10;
-const PAGE_SIZES = [10, 20, 50, 100];
+const PAGE_SIZES: PageSize[] = [10, 50, 100, 500, 'all'];
 const STATUS_TABS = [
   { label: 'All', value: '' },
   { label: 'Active', value: 'active' },
@@ -73,7 +75,7 @@ export default function LiveClientsPage() {
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [page, setPage] = useState(1);
-  const [limit, setLimit] = useState(DEFAULT_LIMIT);
+  const [limit, setLimit] = useState<PageSize>(DEFAULT_LIMIT);
   const [pageDraft, setPageDraft] = useState('1');
   const [status, setStatus] = useState('');
   const [areaId, setAreaId] = useState('');
@@ -99,6 +101,7 @@ export default function LiveClientsPage() {
   const [profileClient, setProfileClient] = useState<ApiClient | null>(null);
   const [historyClient, setHistoryClient] = useState<ApiClient | null>(null);
   const [passwordClient, setPasswordClient] = useState<ApiClient | null>(null);
+  const [packageClient, setPackageClient] = useState<ApiClient | null>(null);
   const [impersonating, setImpersonating] = useState<string | null>(null);
   const [toast, setToast] = useState<{ message: string; error?: boolean } | null>(null);
 
@@ -109,6 +112,7 @@ export default function LiveClientsPage() {
   const canRevealPppoe =
     user?.permissions.includes('clients.reveal_credentials') ?? false;
   const canRevealNid = user?.permissions.includes('clients.view_nid') ?? false;
+  const canRequestPackage = user?.permissions.includes('package_change.request') ?? false;
 
   useEffect(() => {
     if (!toast) return;
@@ -156,19 +160,41 @@ export default function LiveClientsPage() {
     setLoading(true);
     setError('');
     try {
-      const result = await getClients({
-        page,
-        limit,
-        status: status || undefined,
-        areaId: areaId || undefined,
-        online: online || undefined,
-        search: debouncedSearch || undefined,
-      });
-      const nextTotalPages = Math.max(1, result.totalPages);
-      setClients(result.data);
-      setTotal(result.total);
-      setTotalPages(nextTotalPages);
-      if (page > nextTotalPages) setPage(nextTotalPages);
+      if (limit === 'all') {
+        const collected: ApiClient[] = [];
+        let current = 1;
+        let pages = 1;
+        do {
+          const result = await getClients({
+            page: current,
+            limit: 500,
+            status: status || undefined,
+            areaId: areaId || undefined,
+            online: online || undefined,
+            search: debouncedSearch || undefined,
+          });
+          collected.push(...result.data);
+          pages = Math.max(1, result.totalPages);
+          if (current === 1) setTotal(result.total);
+          current += 1;
+        } while (current <= pages);
+        setClients(collected);
+        setTotalPages(1);
+      } else {
+        const result = await getClients({
+          page,
+          limit: Number(limit),
+          status: status || undefined,
+          areaId: areaId || undefined,
+          online: online || undefined,
+          search: debouncedSearch || undefined,
+        });
+        const nextTotalPages = Math.max(1, result.totalPages);
+        setClients(result.data);
+        setTotal(result.total);
+        setTotalPages(nextTotalPages);
+        if (page > nextTotalPages) setPage(nextTotalPages);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'ক্লায়েন্ট লিস্ট লোড করা যায়নি');
       setClients([]);
@@ -302,8 +328,9 @@ export default function LiveClientsPage() {
     }
   }
 
-  const start = total === 0 ? 0 : (page - 1) * limit + 1;
-  const end = Math.min(page * limit, total);
+  const rowsPerPage = limit === 'all' ? total : Number(limit) || 10;
+  const start = total === 0 ? 0 : limit === 'all' ? 1 : (page - 1) * rowsPerPage + 1;
+  const end = limit === 'all' ? total : Math.min(page * rowsPerPage, total);
 
   function commitPage() {
     const parsed = Number(pageDraft);
@@ -502,7 +529,7 @@ export default function LiveClientsPage() {
             <div className="demo-search-input">
               <Icon name="search" size={15} />
               <input
-                placeholder="নাম, Client ID বা মোবাইল…"
+                placeholder="নাম, Client ID, Username বা মোবাইল…"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
               />
@@ -657,6 +684,16 @@ export default function LiveClientsPage() {
                             >
                               Profile
                             </button>
+                            {canRequestPackage ? (
+                              <button
+                                className="demo-btn sm"
+                                type="button"
+                                onClick={() => setPackageClient(client)}
+                              >
+                                <Icon name="package" size={13} />
+                                Change Package
+                              </button>
+                            ) : null}
                             {canEdit ? (
                               <button
                                 className="demo-btn sm"
@@ -734,16 +771,20 @@ export default function LiveClientsPage() {
                   <span>Rows</span>
                   <select
                     className="demo-select"
-                    value={limit}
+                    value={String(limit)}
                     onChange={(event) => {
-                      setLimit(Number(event.target.value));
+                      setLimit(
+                        event.target.value === 'all'
+                          ? 'all'
+                          : Number(event.target.value),
+                      );
                       setPage(1);
                     }}
                     aria-label="Clients per page"
                   >
                     {PAGE_SIZES.map((size) => (
-                      <option key={size} value={size}>
-                        {size}
+                      <option key={String(size)} value={String(size)}>
+                        {size === 'all' ? 'All' : size}
                       </option>
                     ))}
                   </select>
@@ -751,7 +792,7 @@ export default function LiveClientsPage() {
                 <button
                   className="demo-page-btn"
                   type="button"
-                  disabled={page <= 1}
+                  disabled={limit === 'all' || page <= 1}
                   onClick={() => setPage((current) => Math.max(1, current - 1))}
                 >
                   Previous
@@ -762,6 +803,7 @@ export default function LiveClientsPage() {
                     type="text"
                     inputMode="numeric"
                     value={pageDraft}
+                    disabled={limit === 'all'}
                     onChange={(event) =>
                       setPageDraft(event.target.value.replace(/[^0-9]/g, ''))
                     }
@@ -779,7 +821,7 @@ export default function LiveClientsPage() {
                 <button
                   className="demo-page-btn"
                   type="button"
-                  disabled={page >= totalPages}
+                  disabled={limit === 'all' || page >= totalPages}
                   onClick={() => setPage((current) => Math.min(totalPages, current + 1))}
                 >
                   Next
@@ -928,6 +970,17 @@ export default function LiveClientsPage() {
           client={passwordClient}
           onClose={() => setPasswordClient(null)}
           onSaved={(message) => {
+            setToast({ message });
+          }}
+        />
+      ) : null}
+
+      {packageClient ? (
+        <PackageChangeModal
+          clientId={packageClient.id}
+          onClose={() => setPackageClient(null)}
+          onSaved={(message) => {
+            setPackageClient(null);
             setToast({ message });
           }}
         />

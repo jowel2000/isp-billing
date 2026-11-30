@@ -53,8 +53,14 @@ export class PaymentsController {
 
   @Get('unmatched')
   @RequirePermissions('payments.reconcile')
-  unmatched(@CurrentUser() user: AuthUser) {
-    return this.paymentsService.unmatched(user);
+  unmatched(
+    @CurrentUser() user: AuthUser,
+    @Query() query: { page?: string; limit?: string },
+  ) {
+    return this.paymentsService.unmatched(user, {
+      page: query.page ? Number(query.page) : undefined,
+      limit: query.limit ? Number(query.limit) : undefined,
+    });
   }
 
   @Post(':id/verify')

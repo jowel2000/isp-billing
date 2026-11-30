@@ -418,13 +418,16 @@ export class ClientsService {
     }
 
     if (query.search) {
+      const search = query.search.trim();
       and.push({
         OR: [
-          { name: { contains: query.search } },
-          { mobile: { contains: query.search } },
-          { publicId: { contains: query.search } },
-          { paymentCode: { contains: query.search } },
-          { pppoeUsername: { contains: query.search } },
+          { name: { contains: search, mode: 'insensitive' } },
+          { mobile: { contains: search } },
+          { altMobile: { contains: search } },
+          { publicId: { contains: search, mode: 'insensitive' } },
+          { paymentCode: { contains: search } },
+          { pppoeUsername: { contains: search, mode: 'insensitive' } },
+          { upstreamId: { contains: search, mode: 'insensitive' } },
         ],
       });
     }

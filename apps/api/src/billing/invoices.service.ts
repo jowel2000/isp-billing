@@ -126,9 +126,12 @@ export class InvoicesService {
       ...(query.search
         ? {
             OR: [
-              { number: { contains: query.search } },
-              { client: { name: { contains: query.search } } },
-              { client: { publicId: { contains: query.search } } },
+              { number: { contains: query.search, mode: 'insensitive' } },
+              { client: { name: { contains: query.search, mode: 'insensitive' } } },
+              { client: { publicId: { contains: query.search, mode: 'insensitive' } } },
+              { client: { paymentCode: { contains: query.search } } },
+              { client: { mobile: { contains: query.search } } },
+              { client: { pppoeUsername: { contains: query.search, mode: 'insensitive' } } },
             ],
           }
         : {}),

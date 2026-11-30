@@ -38,11 +38,14 @@ export class PaymentsService {
       ...(query.search
         ? {
             OR: [
-              { trxId: { contains: query.search } },
+              { trxId: { contains: query.search, mode: 'insensitive' } },
               { senderNumber: { contains: query.search } },
-              { referenceCode: { contains: query.search } },
-              { client: { name: { contains: query.search } } },
-              { client: { publicId: { contains: query.search } } },
+              { referenceCode: { contains: query.search, mode: 'insensitive' } },
+              { client: { name: { contains: query.search, mode: 'insensitive' } } },
+              { client: { publicId: { contains: query.search, mode: 'insensitive' } } },
+              { client: { paymentCode: { contains: query.search } } },
+              { client: { mobile: { contains: query.search } } },
+              { client: { pppoeUsername: { contains: query.search, mode: 'insensitive' } } },
             ],
           }
         : {}),
@@ -288,21 +291,29 @@ export class PaymentsService {
     return updated;
   }
 
-  async unmatched(actor: AuthUser) {
-    return this.prisma.payment.findMany({
-      where: {
-        tenantId: actor.tenantId,
-        OR: [
-          { status: 'unmatched' },
-          { status: 'pending', invoiceId: null },
-        ],
-      },
-      orderBy: { createdAt: 'desc' },
-      include: {
-        client: { select: { id: true, name: true, publicId: true, mobile: true } },
-      },
-      take: 100,
-    });
+  async unmatched(actor: AuthUser, query: { page?: number; limit?: number } = {}) {
+    const page = Math.max(1, Number(query.page) || 1);
+    const limit = Math.min(500, Math.max(1, Number(query.limit) || 50));
+    const where: Prisma.PaymentWhereInput = {
+      tenantId: actor.tenantId,
+      OR: [
+        { status: 'unmatched' },
+        { status: 'pending', invoiceId: null },
+      ],
+    };
+    const [data, total] = await this.prisma.$transaction([
+      this.prisma.payment.findMany({
+        where,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip: (page - 1) * limit,
+        take: limit,
+        include: {
+          client: { select: { id: true, name: true, publicId: true, mobile: true } },
+        },
+      }),
+      this.prisma.payment.count({ where }),
+    ]);
+    return { data, total, page, limit, totalPages: Math.ceil(total / limit) };
   }
 
   async match(actor: AuthUser, id: string, dto: MatchPaymentDto) {

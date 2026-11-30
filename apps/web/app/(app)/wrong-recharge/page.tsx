@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { Icon } from '@/components/icon';
+import { PaginationBar, type PageSize } from '@/components/pagination-bar';
 import { RechargeModal } from '@/components/recharge-modal';
 import { useLiveAuth } from '@/lib/live-auth';
 import type { ApiClient, ApiPayment, SmsInboundRecord } from '@/lib/live-api';
@@ -24,6 +25,10 @@ interface RechargeState {
 export default function WrongRechargePage() {
   const { user } = useLiveAuth();
   const [unmatched, setUnmatched] = useState<ApiPayment[]>([]);
+  const [unmatchedPage, setUnmatchedPage] = useState(1);
+  const [unmatchedLimit, setUnmatchedLimit] = useState<PageSize>(50);
+  const [unmatchedTotal, setUnmatchedTotal] = useState(0);
+  const [unmatchedTotalPages, setUnmatchedTotalPages] = useState(1);
   const [search, setSearch] = useState('');
   const [results, setResults] = useState<ApiClient[]>([]);
   const [searching, setSearching] = useState(false);
@@ -34,6 +39,10 @@ export default function WrongRechargePage() {
   const [recharge, setRecharge] = useState<RechargeState | null>(null);
   const [toast, setToast] = useState<{ message: string; error?: boolean } | null>(null);
   const [smsUnmatched, setSmsUnmatched] = useState<SmsInboundRecord[]>([]);
+  const [smsPage, setSmsPage] = useState(1);
+  const [smsLimit, setSmsLimit] = useState<PageSize>(50);
+  const [smsTotal, setSmsTotal] = useState(0);
+  const [smsTotalPages, setSmsTotalPages] = useState(1);
   const [smsMatch, setSmsMatch] = useState<SmsInboundRecord | null>(null);
   const [smsSearch, setSmsSearch] = useState('');
   const [smsResults, setSmsResults] = useState<ApiClient[]>([]);
@@ -52,35 +61,67 @@ export default function WrongRechargePage() {
     setLoading(true);
     setError('');
     try {
-      const payments = await getUnmatchedPayments();
-      setUnmatched(payments);
+      if (unmatchedLimit === 'all') {
+        const collected: ApiPayment[] = [];
+        let current = 1;
+        let pages = 1;
+        do {
+          const result = await getUnmatchedPayments({ page: current, limit: 500 });
+          collected.push(...result.data);
+          pages = Math.max(1, result.totalPages);
+          if (current === 1) setUnmatchedTotal(result.total);
+          current += 1;
+        } while (current <= pages);
+        setUnmatched(collected);
+        setUnmatchedTotalPages(1);
+      } else {
+        const payments = await getUnmatchedPayments({
+          page: unmatchedPage,
+          limit: Number(unmatchedLimit),
+        });
+        setUnmatched(payments.data);
+        setUnmatchedTotal(payments.total);
+        setUnmatchedTotalPages(Math.max(1, payments.totalPages));
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Review queue লোড করা যায়নি');
       setUnmatched([]);
     }
 
     try {
-      const [unmatchedResult, errorResult] = await Promise.allSettled([
-        getSmsInbound({ status: 'unmatched', limit: 50 }),
-        getSmsInbound({ status: 'error', limit: 50 }),
-      ]);
-      const rows = [
-        ...(unmatchedResult.status === 'fulfilled'
-          ? unmatchedResult.value.data
-          : []),
-        ...(errorResult.status === 'fulfilled' ? errorResult.value.data : []),
-      ];
-      rows.sort(
-        (a, b) =>
-          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-      );
-      setSmsUnmatched(rows);
+      if (smsLimit === 'all') {
+        const collected: SmsInboundRecord[] = [];
+        let current = 1;
+        let pages = 1;
+        do {
+          const result = await getSmsInbound({
+            status: 'review',
+            page: current,
+            limit: 500,
+          });
+          collected.push(...result.data);
+          pages = Math.max(1, result.totalPages);
+          if (current === 1) setSmsTotal(result.total);
+          current += 1;
+        } while (current <= pages);
+        setSmsUnmatched(collected);
+        setSmsTotalPages(1);
+      } else {
+        const result = await getSmsInbound({
+          status: 'review',
+          page: smsPage,
+          limit: Number(smsLimit),
+        });
+        setSmsUnmatched(result.data);
+        setSmsTotal(result.total);
+        setSmsTotalPages(Math.max(1, result.totalPages));
+      }
     } catch {
       setSmsUnmatched([]);
     }
 
     setLoading(false);
-  }, [reloadKey]);
+  }, [reloadKey, unmatchedPage, unmatchedLimit, smsPage, smsLimit]);
 
   useEffect(() => {
     load();
@@ -180,7 +221,7 @@ export default function WrongRechargePage() {
             <span className="demo-badge amber">Review</span>
           </div>
           <p className="demo-stat-label">Unmatched Payments</p>
-          <p className="demo-stat-value">{unmatched.length}</p>
+          <p className="demo-stat-value">{unmatchedTotal}</p>
           <p className="demo-stat-hint">ভুল reference / invoice ছাড়া</p>
         </article>
         <article className="demo-stat-card">
@@ -310,7 +351,7 @@ export default function WrongRechargePage() {
             <h3>Unmatched Payments</h3>
             <p>ভুল reference বা invoice ছাড়া পেমেন্ট</p>
           </div>
-          <span className="demo-badge red">{unmatched.length}</span>
+          <span className="demo-badge red">{unmatchedTotal}</span>
         </div>
 
         {loading ? (
@@ -323,6 +364,7 @@ export default function WrongRechargePage() {
         ) : unmatched.length === 0 ? (
           <div className="live-empty">কোনো unmatched payment নেই ✅</div>
         ) : (
+          <>
           <div className="demo-table-wrap">
             <table className="demo-table">
               <thead>
@@ -376,6 +418,18 @@ export default function WrongRechargePage() {
               </tbody>
             </table>
           </div>
+          <PaginationBar
+            page={unmatchedPage}
+            totalPages={unmatchedTotalPages}
+            total={unmatchedTotal}
+            limit={unmatchedLimit}
+            onPageChange={setUnmatchedPage}
+            onLimitChange={(value) => {
+              setUnmatchedLimit(value);
+              setUnmatchedPage(1);
+            }}
+          />
+          </>
         )}
       </article>
 
@@ -388,7 +442,7 @@ export default function WrongRechargePage() {
               হলে এখানে রিভিউ করুন — sender number দেখে সঠিক ক্লায়েন্ট বেছে নিন
             </p>
           </div>
-          <span className="demo-badge red">{smsUnmatched.length}</span>
+          <span className="demo-badge red">{smsTotal}</span>
         </div>
 
         {loading ? (
@@ -399,6 +453,7 @@ export default function WrongRechargePage() {
         ) : smsUnmatched.length === 0 ? (
           <div className="live-empty">Reference-ছাড়া কোনো SMS নেই ✅</div>
         ) : (
+          <>
           <div className="demo-table-wrap">
             <table className="demo-table">
               <thead>
@@ -451,6 +506,18 @@ export default function WrongRechargePage() {
               </tbody>
             </table>
           </div>
+          <PaginationBar
+            page={smsPage}
+            totalPages={smsTotalPages}
+            total={smsTotal}
+            limit={smsLimit}
+            onPageChange={setSmsPage}
+            onLimitChange={(value) => {
+              setSmsLimit(value);
+              setSmsPage(1);
+            }}
+          />
+          </>
         )}
       </article>
 

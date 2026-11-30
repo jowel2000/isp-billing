@@ -20,6 +20,7 @@ import {
 } from '@isp/adapter-triangle';
 import { AiPlanService } from '../ai/ai-plan.service';
 import type { AuthUser } from '../auth/types/auth-user';
+import { ErrorLogsService } from '../error-logs/error-logs.service';
 import { decryptString, encryptString } from '../common/crypto';
 import { extractOtpCode } from '../webhooks/sms-parser.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -129,6 +130,7 @@ export class UpstreamSyncService implements OnModuleInit {
     private readonly executionMode: ExecutionModeService,
     private readonly aiPlan: AiPlanService,
     private readonly upstreamBalance: UpstreamBalanceService,
+    private readonly errorLogs: ErrorLogsService,
   ) {}
 
   onModuleInit() {
@@ -171,6 +173,15 @@ export class UpstreamSyncService implements OnModuleInit {
         }
       } catch (error) {
         this.logger.warn(`Recharge worker tick failed: ${(error as Error).message}`);
+        void this.errorLogs.logServerError({
+          source: 'backend',
+          severity: 'error',
+          errorTitle: 'Recharge worker tick failed',
+          message: (error as Error).message,
+          stackTrace: (error as Error).stack ?? null,
+          routeOrEndpoint: 'worker:recharge',
+          httpMethod: 'BACKGROUND',
+        });
       }
     }, 2 * 60 * 1000);
     timer.unref();
@@ -1434,7 +1445,7 @@ export class UpstreamSyncService implements OnModuleInit {
             const pkg = packageName
               ? await this.prisma.package.findFirst({
                   where: { tenantId, name: packageName },
-                  select: { id: true },
+                  select: { id: true, name: true },
                 })
               : null;
 
@@ -1469,14 +1480,40 @@ export class UpstreamSyncService implements OnModuleInit {
               if (pkg) {
                 const subscription = await this.prisma.subscription.findFirst({
                   where: { clientId: existing.id, status: 'active' },
-                  select: { id: true },
+                  select: {
+                    id: true,
+                    packageId: true,
+                    package: { select: { name: true } },
+                  },
                 });
                 if (subscription) {
-                  if (expireAt) {
-                    await this.prisma.subscription.update({
-                      where: { id: subscription.id },
-                      data: { expireAt },
-                    });
+                  const packageChanged = subscription.packageId !== pkg.id;
+                  await this.prisma.subscription.update({
+                    where: { id: subscription.id },
+                    data: {
+                      ...(expireAt ? { expireAt } : {}),
+                      ...(packageChanged
+                        ? { packageId: pkg.id, upstreamSyncedAt: new Date() }
+                        : {}),
+                    },
+                  });
+                  if (packageChanged) {
+                    await this.prisma.packageChangeEvent
+                      .create({
+                        data: {
+                          tenantId,
+                          clientId: existing.id,
+                          eventType: 'sync_detected',
+                          fromPackageName: subscription.package?.name ?? null,
+                          toPackageName: pkg.name,
+                          source: 'upstream_sync',
+                          metadata: JSON.stringify({
+                            upstreamPackageName: packageName,
+                            localPackageId: pkg.id,
+                          }),
+                        },
+                      })
+                      .catch(() => undefined);
                   }
                 } else {
                   await this.prisma.subscription.create({
@@ -1774,6 +1811,75 @@ export class UpstreamSyncService implements OnModuleInit {
       }
     }
     return result;
+  }
+
+  /**
+   * Read-only upstream snapshot used by the package-change request modal and
+   * verification worker. It never mutates the upstream panel.
+   */
+  async getUpstreamClientPackage(tenantId: string, clientId: string) {
+    const local = await this.prisma.client.findFirst({
+      where: { id: clientId, tenantId },
+      select: {
+        id: true,
+        upstreamId: true,
+        upstreamUuid: true,
+        pppoeUsername: true,
+        area: { select: { upstreamId: true } },
+      },
+    });
+    if (!local?.area?.upstreamId) return null;
+
+    const session = await this.latestActiveSession(tenantId);
+    if (!session?.cookieEnc || !this.isSessionFresh(session)) return null;
+
+    const envelope = this.parseSessionEnvelope(session.cookieEnc);
+    if (!envelope.accessToken && !Object.keys(envelope.cookies).length) return null;
+
+    const { username, password } = this.credentials;
+    const client = this.newClient();
+    client.restoreSession(envelope.cookies);
+    client.restoreOtpChallenge(envelope.challengeToken, envelope.browserToken);
+    client.restoreAuthTokens(envelope.accessToken, envelope.refreshToken);
+    client.restoreCredentials(username, password);
+
+    try {
+      let page = 1;
+      while (page <= 20) {
+        const { rows, lastPage } = extractList(
+          await client.getClientsByArea(local.area.upstreamId, page, 100),
+        );
+        for (const item of rows) {
+          const uuid = str(item.uuid);
+          const upstreamId = str(item.id ?? item.uid ?? item.client_id);
+          const matches =
+            (local.upstreamUuid && uuid === local.upstreamUuid) ||
+            (local.upstreamId && upstreamId === local.upstreamId) ||
+            (local.pppoeUsername &&
+              str(item.PPPOE_username ?? item.pppoe_username ?? item.username) ===
+                local.pppoeUsername);
+          if (!matches) continue;
+
+          return {
+            packageName: str(
+              item.package_name ?? item.package ?? item.plan ?? item.package_title,
+            ) || null,
+            upstreamPackageId: str(
+              item.package_id ?? item.packageId ?? item.package_uuid,
+            ) || null,
+            expireDate: str(item.expire_date ?? item.expiry_date) || null,
+            capturedAt: new Date().toISOString(),
+          };
+        }
+        if (page >= lastPage) break;
+        page += 1;
+      }
+    } catch (error) {
+      this.logger.warn(
+        `Package snapshot failed for client ${clientId}: ${(error as Error).message}`,
+      );
+    }
+    return null;
   }
 
   /**

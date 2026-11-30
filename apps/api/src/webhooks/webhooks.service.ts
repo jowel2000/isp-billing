@@ -967,13 +967,32 @@ export class WebhooksService {
     };
   }
 
-  async list(tenantId: string, query: { page?: number; limit?: number; status?: string; kind?: string }) {
+  async list(
+    tenantId: string,
+    query: { page?: number; limit?: number; status?: string; kind?: string; search?: string },
+  ) {
     const page = query.page ?? 1;
     const limit = query.limit ?? 20;
-    const where = {
+    const search = query.search?.trim();
+    const where: any = {
       tenantId,
-      ...(query.status ? { status: query.status } : {}),
+      ...(query.status === 'review'
+        ? { status: { in: ['unmatched', 'error'] } }
+        : query.status
+          ? { status: query.status }
+          : {}),
       ...(query.kind ? { kind: query.kind } : {}),
+      ...(search
+        ? {
+            OR: [
+              { sender: { contains: search, mode: 'insensitive' } },
+              { senderMobile: { contains: search } },
+              { trxId: { contains: search, mode: 'insensitive' } },
+              { referenceCode: { contains: search, mode: 'insensitive' } },
+              { body: { contains: search, mode: 'insensitive' } },
+            ],
+          }
+        : {}),
     };
     const [data, total] = await this.prisma.$transaction([
       this.prisma.smsInbound.findMany({

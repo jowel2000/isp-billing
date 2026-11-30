@@ -81,6 +81,13 @@
   color: #94a3b8;
 }
 
+/* Native render virtualization for large "All" tables. Off-screen rows skip
+   paint/layout work while remaining searchable/selectable once scrolled in. */
+.demo-table tbody tr {
+  content-visibility: auto;
+  contain-intrinsic-size: 44px;
+}
+
 .recharge-error-text {
   display: block;
   max-width: 260px;

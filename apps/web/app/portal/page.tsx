@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { Icon } from '@/components/icon';
+import { PackageChangeModal } from '@/components/package-change-modal';
 import { useLiveAuth } from '@/lib/live-auth';
 import type {
   ApiInvoice,
@@ -9,6 +10,7 @@ import type {
   PortalPaymentAccount,
   PortalPaymentMethods,
   PortalSummary,
+  PackageChangeRequestRecord,
 } from '@/lib/live-api';
 import {
   displayStatus,
@@ -19,6 +21,8 @@ import {
   getPortalPaymentMethods,
   getPortalPayments,
   getPortalSummary,
+  getPackageChanges,
+  createTicket,
   statusTone,
   submitPortalPayment,
 } from '@/lib/live-api';
@@ -29,6 +33,16 @@ export default function ClientPortalPage() {
   const [invoices, setInvoices] = useState<ApiInvoice[]>([]);
   const [payments, setPayments] = useState<ApiPayment[]>([]);
   const [methods, setMethods] = useState<PortalPaymentMethods | null>(null);
+  const [packageRequests, setPackageRequests] = useState<PackageChangeRequestRecord[]>([]);
+  const [packageOpen, setPackageOpen] = useState(false);
+  const [ticketOpen, setTicketOpen] = useState(false);
+  const [ticketSaving, setTicketSaving] = useState(false);
+  const [ticketError, setTicketError] = useState('');
+  const [ticketForm, setTicketForm] = useState({
+    category: 'internet',
+    priority: 'medium',
+    description: '',
+  });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
@@ -54,6 +68,7 @@ export default function ClientPortalPage() {
       getPortalInvoices(),
       getPortalPayments(),
       getPortalPaymentMethods(),
+      getPackageChanges({ page: 1, limit: 20 }),
     ]);
 
     if (results[0].status === 'fulfilled') {
@@ -69,6 +84,7 @@ export default function ClientPortalPage() {
     if (results[1].status === 'fulfilled') setInvoices(results[1].value);
     if (results[2].status === 'fulfilled') setPayments(results[2].value);
     if (results[3].status === 'fulfilled') setMethods(results[3].value);
+    if (results[4].status === 'fulfilled') setPackageRequests(results[4].value.data);
 
     setLoading(false);
   }, [reloadKey]);
@@ -125,6 +141,9 @@ export default function ClientPortalPage() {
   }
 
   const client = summary?.client;
+  const canCreateTicket = Boolean(
+    user?.permissions.includes('tickets.client_create'),
+  );
   const subscription = client?.subscriptions?.[0];
   const totalDue = summary?.totalDuePaisa ?? 0;
   const accounts = (methods?.accounts ?? []) as PortalPaymentAccount[];
@@ -313,6 +332,53 @@ export default function ClientPortalPage() {
                   </p>
                 )}
               </article>
+
+              <article className="demo-card">
+                <div className="demo-card-head">
+                  <div>
+                    <h3>Package Change</h3>
+                    <p>Upstream package change request</p>
+                  </div>
+                  <span className="demo-badge blue">{packageRequests[0]?.status ?? '—'}</span>
+                </div>
+                <p className="demo-cell-sub" style={{ marginTop: 0 }}>
+                  Current package: {subscription?.package?.name ?? '—'}
+                </p>
+                {packageRequests[0] ? (
+                  <div className="demo-note">
+                    <strong>{packageRequests[0].targetPackageName}</strong>
+                    <br />
+                    Status: {packageRequests[0].status}
+                  </div>
+                ) : null}
+                <button
+                  className="demo-btn primary"
+                  type="button"
+                  onClick={() => setPackageOpen(true)}
+                  style={{ marginTop: 10 }}
+                >
+                  <Icon name="package" size={14} /> Change Package
+                </button>
+              </article>
+
+              {canCreateTicket ? (
+                <article className="demo-card">
+                  <div className="demo-card-head">
+                    <div>
+                      <h3>Support Ticket</h3>
+                      <p>সমস্যা থাকলে ticket তৈরি করুন</p>
+                    </div>
+                    <Icon name="alert" size={18} />
+                  </div>
+                  <button
+                    className="demo-btn"
+                    type="button"
+                    onClick={() => setTicketOpen(true)}
+                  >
+                    <Icon name="plus" size={14} /> New Support Ticket
+                  </button>
+                </article>
+              ) : null}
             </div>
           </section>
 
@@ -552,6 +618,87 @@ export default function ClientPortalPage() {
             </p>
           </div>
         </div>
+      ) : null}
+
+      {ticketOpen ? (
+        <div className="live-modal-backdrop" onMouseDown={() => setTicketOpen(false)}>
+          <div className="live-modal" onMouseDown={(event) => event.stopPropagation()}>
+            <div className="live-modal-head">
+              <div><h3>New Support Ticket</h3><p>আপনার সমস্যার বিবরণ দিন</p></div>
+              <button className="live-modal-close" type="button" onClick={() => setTicketOpen(false)}><Icon name="close" size={17} /></button>
+            </div>
+            {ticketError ? <div className="live-error">{ticketError}</div> : null}
+            <div className="live-form-grid">
+              <div className="live-field">
+                <label>Category</label>
+                <select value={ticketForm.category} onChange={(event) => setTicketForm((current) => ({ ...current, category: event.target.value }))}>
+                  <option value="internet">Internet</option>
+                  <option value="billing">Billing</option>
+                  <option value="router">Router</option>
+                  <option value="speed">Slow Speed</option>
+                  <option value="other">Other</option>
+                </select>
+              </div>
+              <div className="live-field">
+                <label>Priority</label>
+                <select value={ticketForm.priority} onChange={(event) => setTicketForm((current) => ({ ...current, priority: event.target.value }))}>
+                  <option value="low">Low</option>
+                  <option value="medium">Medium</option>
+                  <option value="high">High</option>
+                  <option value="urgent">Urgent</option>
+                </select>
+              </div>
+              <div className="live-field full">
+                <label>Description</label>
+                <textarea rows={4} value={ticketForm.description} onChange={(event) => setTicketForm((current) => ({ ...current, description: event.target.value }))} />
+              </div>
+            </div>
+            <div className="live-form-actions">
+              <button className="demo-btn" type="button" onClick={() => setTicketOpen(false)}>Cancel</button>
+              <button
+                className="demo-btn primary"
+                type="button"
+                disabled={ticketSaving}
+                onClick={async () => {
+                  if (!client?.id || ticketForm.description.trim().length < 3) {
+                    setTicketError('Description কমপক্ষে ৩ অক্ষর দিন');
+                    return;
+                  }
+                  setTicketSaving(true);
+                  setTicketError('');
+                  try {
+                    await createTicket({
+                      clientId: client.id,
+                      category: ticketForm.category,
+                      priority: ticketForm.priority,
+                      description: ticketForm.description.trim(),
+                    });
+                    setTicketOpen(false);
+                    setTicketForm({ category: 'internet', priority: 'medium', description: '' });
+                    setToast({ message: 'Support ticket তৈরি হয়েছে' });
+                  } catch (err) {
+                    setTicketError(err instanceof Error ? err.message : 'Ticket create failed');
+                  } finally {
+                    setTicketSaving(false);
+                  }
+                }}
+              >
+                {ticketSaving ? 'Saving…' : 'Create Ticket'}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {packageOpen ? (
+        <PackageChangeModal
+          onClose={() => setPackageOpen(false)}
+          onSaved={(message) => {
+            setPackageOpen(false);
+            setToast({ message });
+            setReloadKey((key) => key + 1);
+          }}
+        />
       ) : null}
 
       {toast ? (

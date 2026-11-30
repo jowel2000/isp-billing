@@ -27,6 +27,8 @@ export interface AiStatus {
   model: string;
   /** OpenCode Go session; not a secret. Ignored by OpenAI-compatible providers. */
   session: string;
+  /** Masked key preview only; the full secret is never returned by the API. */
+  apiKeyPreview: string | null;
   lastStatus: LlmStatus;
   lastCheckedAt: string | null;
   lastError: string | null;
@@ -165,7 +167,17 @@ export class AiPlanService {
 
   async getStatus(tenantId: string): Promise<AiStatus> {
     const map = await this.readSettings(tenantId);
-    const hasKey = Boolean(map.get(SETTING_KEY));
+    const encrypted = map.get(SETTING_KEY);
+    const hasKey = Boolean(encrypted);
+    let apiKeyPreview: string | null = null;
+    if (encrypted) {
+      try {
+        const key = decryptString(encrypted);
+        apiKeyPreview = key.length <= 4 ? '••••' : `••••••••${key.slice(-4)}`;
+      } catch {
+        apiKeyPreview = '•••• (unreadable)';
+      }
+    }
 
     const rawStatus = map.get(SETTING_STATUS);
     const lastStatus: LlmStatus = VALID_STATUSES.includes(rawStatus as LlmStatus)
@@ -187,6 +199,7 @@ export class AiPlanService {
       baseUrl: rawBaseUrl || defaults.baseUrl,
       model: map.get(SETTING_MODEL) || defaults.model,
       session: map.get(SETTING_SESSION) || DEFAULT_OPENCODE_SESSION,
+      apiKeyPreview,
       lastStatus,
       lastCheckedAt: map.get(SETTING_CHECKED_AT) ?? null,
       lastError: map.get(SETTING_ERROR) ?? null,

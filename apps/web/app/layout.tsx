@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { ErrorLogger } from '@/components/error-logger';
 import { AutoTranslate } from '@/lib/auto-translate';
 import { LanguageProvider } from '@/lib/i18n';
 import { ThemeProvider } from '@/lib/theme';
@@ -16,6 +17,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <ThemeProvider>
           <LanguageProvider>
             <AutoTranslate />
+            <ErrorLogger />
             {children}
           </LanguageProvider>
         </ThemeProvider>

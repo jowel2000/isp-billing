@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ClientSearchSelect } from '@/components/client-search-select';
 import { Icon } from '@/components/icon';
+import { PaginationBar, type PageSize } from '@/components/pagination-bar';
 import { useLiveAuth } from '@/lib/live-auth';
 import type { LedgerEntryRecord, RechargeJobRecord } from '@/lib/live-api';
 import {
@@ -34,6 +35,7 @@ export default function RechargeHistoryPage() {
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState<PageSize>(10);
   const [rows, setRows] = useState<Array<RechargeJobRecord | LedgerEntryRecord>>([]);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
@@ -65,10 +67,39 @@ export default function RechargeHistoryPage() {
     const toIso = to ? new Date(`${to}T23:59:59`).toISOString() : undefined;
 
     try {
-      if (tab === 'recharge') {
+      if (limit === 'all') {
+        const collected: Array<RechargeJobRecord | LedgerEntryRecord> = [];
+        let current = 1;
+        let pages = 1;
+        do {
+          const result =
+            tab === 'recharge'
+              ? await getRechargeHistory({
+                  page: current,
+                  limit: 500,
+                  clientId: clientId || undefined,
+                  status: status || undefined,
+                  from: fromIso,
+                  to: toIso,
+                })
+              : await getLedgerHistory({
+                  page: current,
+                  limit: 500,
+                  clientId: clientId || undefined,
+                  from: fromIso,
+                  to: toIso,
+                });
+          collected.push(...result.data);
+          pages = Math.max(1, result.totalPages);
+          if (current === 1) setTotal(result.total);
+          current += 1;
+        } while (current <= pages);
+        setRows(collected);
+        setTotalPages(1);
+      } else if (tab === 'recharge') {
         const result = await getRechargeHistory({
           page,
-          limit: 20,
+          limit: Number(limit),
           clientId: clientId || undefined,
           status: status || undefined,
           from: fromIso,
@@ -80,7 +111,7 @@ export default function RechargeHistoryPage() {
       } else {
         const result = await getLedgerHistory({
           page,
-          limit: 20,
+          limit: Number(limit),
           clientId: clientId || undefined,
           from: fromIso,
           to: toIso,
@@ -95,7 +126,7 @@ export default function RechargeHistoryPage() {
     } finally {
       setLoading(false);
     }
-  }, [tab, page, clientId, status, from, to, canRecharge, canLedger]);
+  }, [tab, page, limit, clientId, status, from, to, canRecharge, canLedger]);
 
   useEffect(() => {
     load();
@@ -400,7 +431,14 @@ export default function RechargeHistoryPage() {
                 </tbody>
               </table>
             </div>
-            <Pagination page={page} totalPages={totalPages} total={total} onChange={setPage} />
+            <PaginationBar
+              page={page}
+              totalPages={totalPages}
+              total={total}
+              limit={limit}
+              onPageChange={setPage}
+              onLimitChange={(value) => { setLimit(value); setPage(1); }}
+            />
           </>
         ) : (
           <>
@@ -446,7 +484,14 @@ export default function RechargeHistoryPage() {
                 </tbody>
               </table>
             </div>
-            <Pagination page={page} totalPages={totalPages} total={total} onChange={setPage} />
+            <PaginationBar
+              page={page}
+              totalPages={totalPages}
+              total={total}
+              limit={limit}
+              onPageChange={setPage}
+              onLimitChange={(value) => { setLimit(value); setPage(1); }}
+            />
           </>
         )}
       </article>

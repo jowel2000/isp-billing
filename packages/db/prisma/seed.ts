@@ -55,6 +55,9 @@ const PERMISSIONS: Array<{ key: string; description: string }> = [
   { key: 'areas.edit', description: 'Create/edit areas' },
   { key: 'tickets.view', description: 'View support tickets' },
   { key: 'tickets.manage', description: 'Manage support tickets' },
+  { key: 'tickets.client_create', description: 'Allow a client to create support tickets' },
+  { key: 'package_change.request', description: 'Request a client package change' },
+  { key: 'package_change.approve', description: 'Approve or reject package change requests' },
 
   { key: 'portal.view', description: 'Client portal access' },
   { key: 'portal.invoices', description: 'View own invoices' },
@@ -100,8 +103,15 @@ const ROLE_PERMISSIONS: Record<string, string[]> = {
     'packages.view',
     'areas.view',
     'tickets.view',
+    'package_change.request',
   ],
-  client: ['portal.view', 'portal.invoices', 'portal.payments', 'portal.pay'],
+  client: [
+    'portal.view',
+    'portal.invoices',
+    'portal.payments',
+    'portal.pay',
+    'package_change.request',
+  ],
 };
 
 async function main() {
