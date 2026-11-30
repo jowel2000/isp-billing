@@ -696,6 +696,7 @@ export interface SyncStatusResponse {
   cooldownUntil?: string | null;
   cooldownSecondsRemaining?: number;
   lastSmsAt?: string | null;
+  sessionExpiresAt?: string | null;
   otpWindow?: SyncOtpWindow | null;
 }
 

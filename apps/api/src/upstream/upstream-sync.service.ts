@@ -16,6 +16,7 @@ import {
   UpstreamUiChangedError,
   browserLogin,
   browserRecharge,
+  type BrowserSessionState,
 } from '@isp/adapter-triangle';
 import { AiPlanService } from '../ai/ai-plan.service';
 import type { AuthUser } from '../auth/types/auth-user';
@@ -41,6 +42,7 @@ interface SyncReport {
 
 const PENDING_OTP_TTL_MS = 5 * 60 * 1000;
 const DEFAULT_LOGIN_COOLDOWN_MINUTES = 5;
+const DEFAULT_SESSION_TTL_MINUTES = 15;
 
 function asList(payload: unknown): Array<Record<string, unknown>> {
   if (Array.isArray(payload)) return payload as Array<Record<string, unknown>>;
@@ -222,14 +224,81 @@ export class UpstreamSyncService implements OnModuleInit {
     return Math.max(0, lastAttempt + this.loginCooldownMs() - Date.now());
   }
 
-  /** True when Refresh can reuse an active session or a fresh pending login. */
+  /** Fixed 15-minute (configurable) login session, measured from login time. */
+  private sessionTtlMs(): number {
+    const raw = Number(this.config.get<string>('UPSTREAM_SESSION_TTL_MINUTES'));
+    const minutes =
+      Number.isFinite(raw) && raw >= 1
+        ? Math.min(raw, 24 * 60)
+        : DEFAULT_SESSION_TTL_MINUTES;
+    return minutes * 60 * 1000;
+  }
+
+  private nextSessionExpiry(from = new Date()): Date {
+    return new Date(from.getTime() + this.sessionTtlMs());
+  }
+
+  private sessionExpiryMs(session: {
+    expiresAt: Date | null;
+    lastVerifiedAt: Date | null;
+    createdAt: Date;
+  }): number {
+    if (session.expiresAt) return session.expiresAt.getTime();
+    // Backward compatibility for sessions created before expiresAt was set.
+    const anchor = session.lastVerifiedAt ?? session.createdAt;
+    return anchor.getTime() + this.sessionTtlMs();
+  }
+
+  private isSessionFresh(session: {
+    status: string;
+    expiresAt: Date | null;
+    lastVerifiedAt: Date | null;
+    createdAt: Date;
+  }): boolean {
+    return session.status === 'active' && this.sessionExpiryMs(session) > Date.now();
+  }
+
+  private async markSessionExpired(id: string) {
+    await this.prisma.upstreamSession
+      .updateMany({
+        where: { id, status: 'active' },
+        data: { status: 'expired' },
+      })
+      .catch(() => undefined);
+  }
+
+  private async latestActiveSession(tenantId: string) {
+    return this.prisma.upstreamSession.findFirst({
+      where: { tenantId, status: 'active' },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true,
+        cookieEnc: true,
+        status: true,
+        expiresAt: true,
+        lastVerifiedAt: true,
+        createdAt: true,
+      },
+    });
+  }
+
+  /** True when Refresh can reuse a fresh active session or a pending login. */
   private async hasReusableSession(tenantId: string): Promise<boolean> {
     const active = await this.prisma.upstreamSession.findFirst({
       where: { tenantId, status: 'active' },
       orderBy: { createdAt: 'desc' },
-      select: { id: true },
+      select: {
+        id: true,
+        status: true,
+        expiresAt: true,
+        lastVerifiedAt: true,
+        createdAt: true,
+      },
     });
-    if (active) return true;
+    if (active) {
+      if (this.isSessionFresh(active)) return true;
+      await this.markSessionExpired(active.id);
+    }
 
     const pending = await this.prisma.upstreamSession.findFirst({
       where: { tenantId, status: 'pending_otp' },
@@ -298,10 +367,11 @@ export class UpstreamSyncService implements OnModuleInit {
     accessToken: string,
     refreshToken: string | null,
     browserTokens: string | null,
+    cookies: Record<string, string> = {},
   ): string {
     return encryptString(
       JSON.stringify({
-        cookies: {},
+        cookies,
         challengeToken: null,
         browserToken: browserTokens,
         accessToken,
@@ -334,11 +404,8 @@ export class UpstreamSyncService implements OnModuleInit {
     meta: { trigger: 'manual' | 'auto'; userId?: string },
   ): Promise<'ok' | 'otp_required'> {
     // 1. Reuse an active session when possible.
-    const active = await this.prisma.upstreamSession.findFirst({
-      where: { tenantId, status: 'active' },
-      orderBy: { createdAt: 'desc' },
-    });
-    if (active?.cookieEnc) {
+    const active = await this.latestActiveSession(tenantId);
+    if (active?.cookieEnc && this.isSessionFresh(active)) {
       try {
         const envelope = this.parseSessionEnvelope(active.cookieEnc);
         if (envelope.accessToken) {
@@ -357,6 +424,9 @@ export class UpstreamSyncService implements OnModuleInit {
       } catch {
         // expired — fall through to a fresh browser login
       }
+      await this.markSessionExpired(active.id);
+    } else if (active) {
+      await this.markSessionExpired(active.id);
     }
 
     // 2. Open an OTP window so the SMS webhook stores the forwarded code.
@@ -407,9 +477,11 @@ export class UpstreamSyncService implements OnModuleInit {
           result.accessToken,
           result.refreshToken,
           result.trustedBrowserTokens,
+          result.cookies,
         ),
         status: 'active',
         lastVerifiedAt: new Date(),
+        expiresAt: this.nextSessionExpiry(),
       },
     });
     client.restoreAuthTokens(result.accessToken, result.refreshToken);
@@ -446,6 +518,7 @@ export class UpstreamSyncService implements OnModuleInit {
         cookieEnc: this.sessionEnvelope(client),
         status: 'active',
         lastVerifiedAt: new Date(),
+        expiresAt: this.nextSessionExpiry(),
       },
     });
   }
@@ -472,12 +545,9 @@ export class UpstreamSyncService implements OnModuleInit {
       })
       .catch(() => undefined);
 
-    // 1. Reuse the last active session.
-    const active = await this.prisma.upstreamSession.findFirst({
-      where: { tenantId, status: 'active' },
-      orderBy: { createdAt: 'desc' },
-    });
-    if (active?.cookieEnc) {
+    // 1. Reuse the last active session, but only inside its fixed TTL.
+    const active = await this.latestActiveSession(tenantId);
+    if (active?.cookieEnc && this.isSessionFresh(active)) {
       try {
         const envelope = this.parseSessionEnvelope(active.cookieEnc);
         client.restoreSession(envelope.cookies);
@@ -493,8 +563,11 @@ export class UpstreamSyncService implements OnModuleInit {
         });
         return 'ok';
       } catch {
-        // Session expired — fall through.
+        // Session rejected by upstream — expire it and fall through.
       }
+      await this.markSessionExpired(active.id);
+    } else if (active) {
+      await this.markSessionExpired(active.id);
     }
 
     // 2. An OTP was already requested and is still fresh: wait for the SMS
@@ -1032,6 +1105,7 @@ export class UpstreamSyncService implements OnModuleInit {
           status: 'active',
           cookieEnc: this.sessionEnvelope(client),
           lastVerifiedAt: new Date(),
+          expiresAt: this.nextSessionExpiry(),
         },
       });
 
@@ -1536,6 +1610,24 @@ export class UpstreamSyncService implements OnModuleInit {
     failed: number;
     errors: string[];
   }> {
+    const busyKey = `api:${tenantId}`;
+    if (this.busy.has(busyKey)) {
+      return { processed: 0, succeeded: 0, failed: 0, errors: ['API_WORKER_BUSY'] };
+    }
+    this.busy.add(busyKey);
+    try {
+      return await this.processRechargeJobsUnlocked(tenantId);
+    } finally {
+      this.busy.delete(busyKey);
+    }
+  }
+
+  private async processRechargeJobsUnlocked(tenantId: string): Promise<{
+    processed: number;
+    succeeded: number;
+    failed: number;
+    errors: string[];
+  }> {
     const result = { processed: 0, succeeded: 0, failed: 0, errors: [] as string[] };
 
     // SAFETY GUARD: the API worker must never run while AI mode is active.
@@ -1567,32 +1659,59 @@ export class UpstreamSyncService implements OnModuleInit {
 
     if (!jobs.length) return result;
 
-    const client = this.newClient();
-    // Try to reuse a stored active session (avoids a fresh OTP when possible).
-    const active = await this.prisma.upstreamSession.findFirst({
-      where: { tenantId, status: 'active' },
-      orderBy: { createdAt: 'desc' },
-    });
-    if (active?.cookieEnc) {
+    let client: TriangleClient | null = null;
+    const active = await this.latestActiveSession(tenantId);
+    if (active?.cookieEnc && this.isSessionFresh(active)) {
+      const candidate = this.newClient();
       const envelope = this.parseSessionEnvelope(active.cookieEnc);
-      client.restoreSession(envelope.cookies);
-      client.restoreOtpChallenge(envelope.challengeToken, envelope.browserToken);
-      client.restoreAuthTokens(envelope.accessToken, envelope.refreshToken);
-      client.restoreCredentials(username, password);
+      candidate.restoreSession(envelope.cookies);
+      candidate.restoreOtpChallenge(envelope.challengeToken, envelope.browserToken);
+      candidate.restoreAuthTokens(envelope.accessToken, envelope.refreshToken);
+      candidate.restoreCredentials(username, password);
       try {
-        const dashboard = await client.getDashboard();
+        const dashboard = await candidate.getDashboard();
         await this.upstreamBalance
           .captureFromDashboard(tenantId, dashboard)
           .catch(() => undefined);
+        client = candidate;
       } catch {
-        // Session unusable — will need OTP; jobs stay queued.
-        result.errors.push('SESSION_EXPIRED — refresh via OTP before recharge');
+        await this.markSessionExpired(active.id);
+      }
+    } else if (active) {
+      await this.markSessionExpired(active.id);
+    }
+
+    if (!client) {
+      // Auto-login is safe here because a recharge is actually waiting. This
+      // starts the OTP window once; subsequent ticks reuse the pending login
+      // until the OTP arrives (or the login cooldown expires).
+      const loginClient = this.newClient();
+      try {
+        const loginResult =
+          this.loginMode() === 'browser'
+            ? await this.ensureBrowserSession(tenantId, loginClient, null, {
+                trigger: 'auto',
+              })
+            : await this.ensureSession(tenantId, loginClient, null, {
+                trigger: 'auto',
+              });
+        if (loginResult !== 'ok') {
+          result.errors.push(
+            loginResult === 'otp_required'
+              ? 'OTP_REQUIRED — auto login started; queued jobs will run after OTP'
+              : 'LOGIN_COOLDOWN — waiting before the next auto login',
+          );
+          return result;
+        }
+        client = loginClient;
+      } catch (error) {
+        result.errors.push(`AUTO_LOGIN_FAILED: ${(error as Error).message}`);
         return result;
       }
-    } else {
-      result.errors.push('NO_ACTIVE_SESSION — refresh via OTP before recharge');
-      return result;
     }
+
+    if (!client) return result;
+    const rechargeClient = client;
 
     for (const job of jobs) {
       // Re-check immediately before every recharge: a switch to AI must stop
@@ -1615,7 +1734,7 @@ export class UpstreamSyncService implements OnModuleInit {
         continue;
       }
       try {
-        const response = (await client.recharge(uuid, days, `job:${job.idempotencyKey}`)) as
+        const response = (await rechargeClient.recharge(uuid, days, `job:${job.idempotencyKey}`)) as
           | { success?: boolean; message?: string }
           | string;
         const ok =
@@ -1746,11 +1865,37 @@ export class UpstreamSyncService implements OnModuleInit {
           continue;
         }
 
+        let browserSession: BrowserSessionState | undefined;
+        const activeSession = await this.latestActiveSession(tenantId);
+        if (activeSession?.cookieEnc && this.isSessionFresh(activeSession)) {
+          const envelope = this.parseSessionEnvelope(activeSession.cookieEnc);
+          if (envelope.accessToken) {
+            const probe = this.newClient();
+            probe.restoreSession(envelope.cookies);
+            probe.restoreOtpChallenge(envelope.challengeToken, envelope.browserToken);
+            probe.restoreAuthTokens(envelope.accessToken, envelope.refreshToken);
+            probe.restoreCredentials(username, password);
+            try {
+              await probe.getDashboard();
+              browserSession = {
+                accessToken: envelope.accessToken,
+                refreshToken: envelope.refreshToken,
+                trustedBrowserTokens: envelope.browserToken,
+                cookies: envelope.cookies,
+              };
+            } catch {
+              await this.markSessionExpired(activeSession.id);
+            }
+          }
+        } else if (activeSession) {
+          await this.markSessionExpired(activeSession.id);
+        }
+
         const window = await this.otpWindows.start(tenantId, { trigger: 'auto' });
         const startedAt = new Date();
 
         try {
-          const { details } = await browserRecharge({
+          const { details, login } = await browserRecharge({
             baseUrl: this.credentials.baseUrl,
             username,
             password,
@@ -1759,6 +1904,7 @@ export class UpstreamSyncService implements OnModuleInit {
             days,
             headless: this.config.get<string>('PLAYWRIGHT_HEADLESS') !== 'false',
             timeoutMs: 300_000,
+            session: browserSession,
             getOtp: () => this.waitForOtpFromDb(tenantId, startedAt),
             onProgress: async (step, message) => {
               this.logger.log(`[AI recharge ${job.id}] ${step}: ${message}`);
@@ -1808,6 +1954,26 @@ export class UpstreamSyncService implements OnModuleInit {
               return (await this.aiPlan.getPlan(tenantId)) === activePlan;
             },
           });
+
+          if (activeSession && (!browserSession || !login.reused)) {
+            await this.markSessionExpired(activeSession.id);
+          }
+          if (!browserSession || !login.reused) {
+            await this.prisma.upstreamSession.create({
+              data: {
+                tenantId,
+                cookieEnc: this.sessionEnvelopeFromTokens(
+                  login.accessToken,
+                  login.refreshToken,
+                  login.trustedBrowserTokens,
+                  login.cookies,
+                ),
+                status: 'active',
+                lastVerifiedAt: new Date(),
+                expiresAt: this.nextSessionExpiry(),
+              },
+            });
+          }
 
           await this.otpWindows.supersede(tenantId, 'ai_recharge_completed').catch(() => undefined);
           await this.prisma.rechargeJob.update({

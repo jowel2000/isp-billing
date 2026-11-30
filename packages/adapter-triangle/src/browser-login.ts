@@ -1,5 +1,14 @@
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
 
+export interface BrowserSessionState {
+  accessToken: string;
+  refreshToken: string | null;
+  /** Raw localStorage value of lisp_trusted_browser_tokens (JSON string). */
+  trustedBrowserTokens: string | null;
+  /** Optional cookies captured from a previous browser context. */
+  cookies?: Record<string, string>;
+}
+
 export interface BrowserLoginOptions {
   /** Panel base URL, e.g. https://lisp.triangle.com.bd */
   baseUrl: string;
@@ -16,6 +25,8 @@ export interface BrowserLoginOptions {
   onProgress?: (step: string, message: string) => void | Promise<void>;
   /** Runs after a successful login, before the browser is closed. */
   afterLogin?: (page: Page) => Promise<void>;
+  /** Reuse a still-valid upstream session instead of asking for a new OTP. */
+  session?: BrowserSessionState;
 }
 
 export interface BrowserLoginResult {
@@ -23,11 +34,32 @@ export interface BrowserLoginResult {
   refreshToken: string | null;
   /** Raw localStorage value of lisp_trusted_browser_tokens (JSON string). */
   trustedBrowserTokens: string | null;
+  cookies: Record<string, string>;
+  /** True when the provided session was accepted without a new login. */
+  reused: boolean;
   currentUrl: string;
 }
 
 const DEFAULT_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+
+async function readBrowserTokens(page: Page) {
+  return page.evaluate(() => {
+    const ls = (globalThis as unknown as {
+      localStorage: { getItem(key: string): string | null };
+    }).localStorage;
+    return {
+      accessToken: ls.getItem('access_token') || ls.getItem('token'),
+      refreshToken: ls.getItem('refreshToken') || ls.getItem('refresh_token'),
+      trusted: ls.getItem('lisp_trusted_browser_tokens'),
+    };
+  });
+}
+
+async function readBrowserCookies(context: BrowserContext): Promise<Record<string, string>> {
+  const cookies = await context.cookies().catch(() => []);
+  return Object.fromEntries(cookies.map((cookie) => [cookie.name, cookie.value]));
+}
 
 /**
  * Logs into the Triangle panel using a real headless Chromium (Playwright).
@@ -92,6 +124,83 @@ export async function browserLogin(options: BrowserLoginOptions): Promise<Browse
 
     const page: Page = await context.newPage();
     page.setDefaultTimeout(remaining(30_000));
+
+    // Reuse a fresh (<= 15 minute) session by injecting its localStorage
+    // tokens/cookies, then probe an authenticated page. If the probe redirects
+    // to /login, fall through to the normal OTP login flow.
+    if (options.session?.accessToken) {
+      try {
+        await progress('capturing_session', 'Checking stored upstream session...');
+        await page.goto(`${base}/login/`, {
+          waitUntil: 'domcontentloaded',
+          timeout: remaining(30_000),
+        });
+        await page.evaluate((session) => {
+          const ls = (globalThis as unknown as {
+            localStorage: {
+              setItem(key: string, value: string): void;
+            };
+          }).localStorage;
+          ls.setItem('access_token', session.accessToken);
+          ls.setItem('token', session.accessToken);
+          if (session.refreshToken) {
+            ls.setItem('refreshToken', session.refreshToken);
+            ls.setItem('refresh_token', session.refreshToken);
+          }
+          if (session.trustedBrowserTokens) {
+            ls.setItem('lisp_trusted_browser_tokens', session.trustedBrowserTokens);
+          }
+        }, options.session);
+
+        if (options.session.cookies && Object.keys(options.session.cookies).length) {
+          const host = new URL(base).hostname;
+          await context.addCookies(
+            Object.entries(options.session.cookies).map(([name, value]) => ({
+              name,
+              value,
+              domain: host,
+              path: '/',
+            })),
+          );
+        }
+
+        await page.goto(`${base}/client`, {
+          waitUntil: 'domcontentloaded',
+          timeout: remaining(30_000),
+        });
+        await page.waitForLoadState('networkidle', { timeout: remaining(20_000) }).catch(() => undefined);
+        const loginFormCount = await page.locator('#username').count().catch(() => 0);
+        const reusedTokens = await readBrowserTokens(page);
+
+        if (
+          !page.url().includes('/login') &&
+          loginFormCount === 0 &&
+          reusedTokens.accessToken
+        ) {
+          await progress('capturing_session', 'Reusing upstream session...');
+          if (afterLogin) await afterLogin(page);
+          return {
+            accessToken: reusedTokens.accessToken,
+            refreshToken: reusedTokens.refreshToken,
+            trustedBrowserTokens: reusedTokens.trusted,
+            cookies: await readBrowserCookies(context),
+            reused: true,
+            currentUrl: page.url(),
+          };
+        }
+      } catch {
+        // Invalid/expired stored session — clear it and use OTP login below.
+      }
+
+      await context.clearCookies().catch(() => undefined);
+      await page
+        .evaluate(() =>
+          (globalThis as unknown as {
+            localStorage: { clear(): void };
+          }).localStorage.clear(),
+        )
+        .catch(() => undefined);
+    }
 
     await progress('browser_login', 'Opening upstream login page...');
     await page.goto(`${base}/login/`, { waitUntil: 'domcontentloaded', timeout: remaining(30_000) });
@@ -195,16 +304,7 @@ export async function browserLogin(options: BrowserLoginOptions): Promise<Browse
     // The SPA can keep the /verify-otp/ URL briefly while already rendering the
     // dashboard, so never fail on the URL alone. Only the token matters.
     await progress('capturing_session', 'Capturing session tokens...');
-    const tokens = await page.evaluate(() => {
-      const ls = (globalThis as unknown as {
-        localStorage: { getItem(key: string): string | null };
-      }).localStorage;
-      return {
-        accessToken: ls.getItem('access_token') || ls.getItem('token'),
-        refreshToken: ls.getItem('refreshToken') || ls.getItem('refresh_token'),
-        trusted: ls.getItem('lisp_trusted_browser_tokens'),
-      };
-    });
+    const tokens = await readBrowserTokens(page);
 
     if (!tokens.accessToken) {
       const pageText = await page
@@ -226,6 +326,8 @@ export async function browserLogin(options: BrowserLoginOptions): Promise<Browse
       accessToken: tokens.accessToken,
       refreshToken: tokens.refreshToken,
       trustedBrowserTokens: tokens.trusted,
+      cookies: await readBrowserCookies(context),
+      reused: false,
       currentUrl: page.url(),
     };
   } finally {

@@ -102,6 +102,20 @@ export function SyncStatusBar() {
         ? t('sync.noSmsYet')
         : '';
 
+  const sessionExpiresAt = status?.sessionExpiresAt ?? null;
+  const sessionRemaining = sessionExpiresAt
+    ? Math.max(
+        0,
+        Math.ceil((new Date(sessionExpiresAt).getTime() - Date.now()) / 1000),
+      )
+    : null;
+  const sessionHint =
+    sessionRemaining !== null
+      ? sessionRemaining > 0
+        ? `Session ${formatDuration(sessionRemaining)}`
+        : 'Session expired'
+      : '';
+
   const otpWindow = status?.otpWindow ?? null;
   const windowVisible =
     Boolean(otpWindow) &&
@@ -128,6 +142,9 @@ export function SyncStatusBar() {
 
       {detail ? <span className="sync-status-text">{detail}</span> : null}
       {lastSmsHint ? <span className="sync-status-text">{lastSmsHint}</span> : null}
+      {sessionHint ? (
+        <span className="sync-status-window">{sessionHint}</span>
+      ) : null}
       {windowHint ? <span className="sync-status-window">{windowHint}</span> : null}
 
       {run?.status === 'running' ? (

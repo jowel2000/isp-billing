@@ -262,7 +262,7 @@ export class SyncStatusService implements OnModuleInit {
     // or running for too long, and record the reason.
     await this.expireStuck(tenantId);
 
-    const [run, errorCount, lockUntil, lastSms, otpWindow, cooldown] = await Promise.all([
+    const [run, errorCount, lockUntil, lastSms, otpWindow, cooldown, session] = await Promise.all([
       this.prisma.syncRun.findFirst({
         where: { tenantId },
         orderBy: { startedAt: 'desc' },
@@ -279,6 +279,11 @@ export class SyncStatusService implements OnModuleInit {
         orderBy: { requestedAt: 'desc' },
       }),
       this.cooldown(tenantId),
+      this.prisma.upstreamSession.findFirst({
+        where: { tenantId, status: 'active' },
+        orderBy: { createdAt: 'desc' },
+        select: { expiresAt: true },
+      }),
     ]);
 
     return {
@@ -293,6 +298,7 @@ export class SyncStatusService implements OnModuleInit {
       cooldownUntil: cooldown.cooldownUntil,
       cooldownSecondsRemaining: cooldown.cooldownSecondsRemaining,
       lastSmsAt: lastSms?.createdAt ?? null,
+      sessionExpiresAt: session?.expiresAt ?? null,
       otpWindow: otpWindow
         ? {
             id: otpWindow.id,
