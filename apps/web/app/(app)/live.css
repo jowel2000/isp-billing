@@ -81,6 +81,15 @@
   color: #94a3b8;
 }
 
+.recharge-error-text {
+  display: block;
+  max-width: 260px;
+  margin-top: 4px;
+  white-space: normal;
+  line-height: 1.35;
+  word-break: break-word;
+}
+
 .live-modal-backdrop {
   position: fixed;
   inset: 0;

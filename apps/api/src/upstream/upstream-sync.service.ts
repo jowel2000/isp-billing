@@ -1,7 +1,9 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   Logger,
+  NotFoundException,
   OnModuleInit,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -16,6 +18,7 @@ import {
   browserRecharge,
 } from '@isp/adapter-triangle';
 import { AiPlanService } from '../ai/ai-plan.service';
+import type { AuthUser } from '../auth/types/auth-user';
 import { decryptString, encryptString } from '../common/crypto';
 import { extractOtpCode } from '../webhooks/sms-parser.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -1850,6 +1853,113 @@ export class UpstreamSyncService implements OnModuleInit {
     }
 
     return result;
+  }
+
+  /**
+   * Re-queues a failed recharge job after the operator fixes the underlying
+   * upstream issue. This never creates a new payment/ledger entry and never
+   * runs the worker inline (avoiding double processing with the scheduler).
+   */
+  async retryRechargeJob(actor: AuthUser, jobId: string) {
+    const job = await this.prisma.rechargeJob.findFirst({
+      where: { id: jobId, tenantId: actor.tenantId },
+      select: {
+        id: true,
+        clientId: true,
+        status: true,
+        attempts: true,
+        durationDays: true,
+        upstreamRef: true,
+        lastError: true,
+        client: {
+          select: {
+            id: true,
+            name: true,
+            upstreamUuid: true,
+            pppoeUsername: true,
+          },
+        },
+        payment: { select: { id: true, status: true } },
+      },
+    });
+
+    if (!job) throw new NotFoundException('Recharge job not found');
+    if (job.status !== 'failed') {
+      throw new BadRequestException(
+        `Only failed recharge jobs can be retried (current: ${job.status})`,
+      );
+    }
+    if (!job.client?.upstreamUuid) {
+      throw new BadRequestException(
+        'Client has no upstream UUID. Run an upstream sync before retrying.',
+      );
+    }
+    if (!job.durationDays || job.durationDays < 1) {
+      throw new BadRequestException(
+        'Recharge duration is missing. Set the client billing amount/package first.',
+      );
+    }
+    if (job.upstreamRef) {
+      throw new BadRequestException(
+        'This job already has an upstream reference. Verify the upstream panel before retrying.',
+      );
+    }
+    if (job.payment && job.payment.status !== 'verified') {
+      throw new BadRequestException('The linked payment is not verified.');
+    }
+
+    const mode = await this.executionMode.getMode(actor.tenantId);
+    if (mode === 'ai' && (await this.aiPlan.getPlan(actor.tenantId)) === 'llm') {
+      const status = await this.aiPlan.getStatus(actor.tenantId);
+      if (!status.hasKey) {
+        throw new BadRequestException(
+          'AI plan is LLM but no LLM API key is configured. Switch to API or Playwright, or save a valid LLM key before retrying.',
+        );
+      }
+    }
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      // Conditional update prevents two operators from retrying the same job.
+      const claimed = await tx.rechargeJob.updateMany({
+        where: { id: jobId, tenantId: actor.tenantId, status: 'failed' },
+        data: { status: 'queued', lastError: null },
+      });
+      if (claimed.count === 0) {
+        throw new ConflictException(
+          'Recharge job is no longer failed. Refresh and try again.',
+        );
+      }
+
+      await tx.auditLog.create({
+        data: {
+          tenantId: actor.tenantId,
+          actorId: actor.id,
+          action: 'recharge.retry',
+          entityType: 'recharge_job',
+          entityId: jobId,
+          after: JSON.stringify({
+            previousStatus: job.status,
+            previousError: job.lastError,
+            attempts: job.attempts,
+            clientId: job.clientId,
+          }),
+        },
+      });
+
+      return tx.rechargeJob.findUniqueOrThrow({
+        where: { id: jobId },
+        select: {
+          id: true,
+          status: true,
+          attempts: true,
+          lastError: true,
+          durationDays: true,
+          createdAt: true,
+        },
+      });
+    });
+
+    return { success: true, job: updated };
   }
 
   /** Records the last successful sync time for status display. */

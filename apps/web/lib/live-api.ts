@@ -853,6 +853,22 @@ export function getRechargeHistory(params: {
   );
 }
 
+export function retryRechargeJob(id: string) {
+  return liveFetch<{
+    success: boolean;
+    job: {
+      id: string;
+      status: string;
+      attempts: number;
+      lastError: string | null;
+      durationDays: number | null;
+      createdAt: string;
+    };
+  }>(`/upstream/recharge-jobs/${encodeURIComponent(id)}/retry`, {
+    method: 'POST',
+  });
+}
+
 export function getLedgerHistory(params: {
   page?: number;
   limit?: number;
@@ -1245,6 +1261,11 @@ export function statusTone(status: string): string {
     free: 'blue',
     draft: 'gray',
     waived: 'gray',
+    queued: 'amber',
+    completed: 'green',
+    activated: 'green',
+    failed: 'red',
+    needs_manual: 'amber',
   };
   return map[status] || 'gray';
 }

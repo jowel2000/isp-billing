@@ -12,6 +12,7 @@ import {
   formatPaisa,
   getLedgerHistory,
   getRechargeHistory,
+  retryRechargeJob,
   statusTone,
 } from '@/lib/live-api';
 
@@ -20,7 +21,7 @@ type Tab = 'recharge' | 'ledger';
 const STATUS_TABS = [
   { label: 'All', value: '' },
   { label: 'Queued', value: 'queued' },
-  { label: 'Activated', value: 'activated' },
+  { label: 'Activated', value: 'completed' },
   { label: 'Failed', value: 'failed' },
   { label: 'Manual', value: 'needs_manual' },
 ];
@@ -38,9 +39,19 @@ export default function RechargeHistoryPage() {
   const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [retryingId, setRetryingId] = useState<string | null>(null);
+  const [confirmRetry, setConfirmRetry] = useState<RechargeJobRecord | null>(null);
+  const [toast, setToast] = useState<{ message: string; error?: boolean } | null>(null);
 
   const canRecharge = user?.permissions.includes('reports.recharge') ?? false;
   const canLedger = user?.permissions.includes('reports.ledger') ?? false;
+  const canRetry = user?.permissions.includes('clients.recharge') ?? false;
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 4500);
+    return () => clearTimeout(timer);
+  }, [toast]);
 
   const load = useCallback(async () => {
     if (!canRecharge && !canLedger) {
@@ -107,8 +118,36 @@ export default function RechargeHistoryPage() {
     0,
   );
 
+  async function onRetryRecharge() {
+    if (!confirmRetry || retryingId) return;
+    const job = confirmRetry;
+    setRetryingId(job.id);
+    try {
+      await retryRechargeJob(job.id);
+      setConfirmRetry(null);
+      setToast({
+        message: `Retry queue হয়েছে — ${job.client?.name ?? 'Client'} · worker ২ মিনিটের মধ্যে চেষ্টা করবে।`,
+      });
+      await load();
+    } catch (err) {
+      setConfirmRetry(null);
+      setToast({
+        message: err instanceof Error ? err.message : 'Retry করা যায়নি',
+        error: true,
+      });
+    } finally {
+      setRetryingId(null);
+    }
+  }
+
   return (
     <>
+      {toast ? (
+        <div className={`live-toast ${toast.error ? 'error' : ''}`} role="status">
+          {toast.message}
+        </div>
+      ) : null}
+
       <div className="demo-page-head">
         <div>
           <h2>Recharge History</h2>
@@ -297,6 +336,7 @@ export default function RechargeHistoryPage() {
                     <th>Provider</th>
                     <th>Status</th>
                     <th>Payment</th>
+                    <th>Action</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -324,9 +364,36 @@ export default function RechargeHistoryPage() {
                         <span className={`demo-badge ${statusTone(row.status)}`}>
                           {displayStatus(row.status)}
                         </span>
+                        {row.status === 'failed' && row.lastError ? (
+                          <span
+                            className="demo-cell-sub recharge-error-text"
+                            title={row.lastError}
+                          >
+                            {row.lastError}
+                          </span>
+                        ) : null}
+                        {row.attempts > 0 ? (
+                          <span className="demo-cell-sub">Attempts: {row.attempts}</span>
+                        ) : null}
                       </td>
                       <td className="mono">
                         {row.payment?.trxId ?? row.payment?.referenceCode ?? '—'}
+                      </td>
+                      <td>
+                        {row.status === 'failed' && canRetry ? (
+                          <button
+                            className="demo-btn primary sm"
+                            type="button"
+                            disabled={retryingId === row.id}
+                            onClick={() => setConfirmRetry(row)}
+                            title={row.lastError ?? 'Retry recharge'}
+                          >
+                            <Icon name="trend-up" size={13} />
+                            {retryingId === row.id ? 'Retrying…' : 'Retry'}
+                          </button>
+                        ) : (
+                          <span className="live-table-muted">—</span>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -389,6 +456,71 @@ export default function RechargeHistoryPage() {
         হয়। Debit/Credit ledger সরাসরি হিসাব দেখায় — super admin profit এখান থেকে হিসাব
         করে।
       </div>
+
+      {confirmRetry ? (
+        <div
+          className="live-modal-backdrop"
+          onMouseDown={() => {
+            if (!retryingId) setConfirmRetry(null);
+          }}
+        >
+          <div
+            className="live-modal"
+            onMouseDown={(event) => event.stopPropagation()}
+          >
+            <div className="live-modal-head">
+              <div>
+                <h3>Retry Recharge</h3>
+                <p>
+                  {confirmRetry.client?.name ?? 'Client'} ·{' '}
+                  {confirmRetry.durationDays ?? '—'} দিন ·{' '}
+                  {formatPaisa(confirmRetry.amount)}
+                </p>
+              </div>
+              <button
+                className="live-modal-close"
+                type="button"
+                disabled={Boolean(retryingId)}
+                onClick={() => setConfirmRetry(null)}
+              >
+                <Icon name="close" size={17} />
+              </button>
+            </div>
+
+            <div className="demo-note">
+              <strong>সতর্কতা:</strong> আগের attempt upstream panel-এ সফল হয়ে থাকলে
+              আবার retry করলে double recharge হতে পারে। Retry করার আগে client-এর
+              expiry ও upstream balance check করুন।
+            </div>
+
+            {confirmRetry.lastError ? (
+              <div className="live-error" style={{ marginTop: 14 }}>
+                <strong>শেষ error:</strong> {confirmRetry.lastError}
+              </div>
+            ) : null}
+
+            <div className="live-form-actions">
+              <button
+                className="demo-btn"
+                type="button"
+                disabled={Boolean(retryingId)}
+                onClick={() => setConfirmRetry(null)}
+              >
+                বাতিল
+              </button>
+              <button
+                className="demo-btn primary"
+                type="button"
+                disabled={Boolean(retryingId)}
+                onClick={() => void onRetryRecharge()}
+              >
+                <Icon name="trend-up" size={14} />
+                {retryingId ? 'Retrying…' : 'Retry Recharge'}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </>
   );
 }

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 import { RequireRoles } from '../auth/decorators/roles.decorator';
@@ -75,5 +75,12 @@ export class UpstreamController {
   @RequireRoles('super_admin', 'admin', 'staff')
   refresh(@CurrentUser() user: AuthUser) {
     return this.syncService.sync(user.tenantId, {}, { trigger: 'manual', userId: user.id });
+  }
+
+  /** Re-queue a failed recharge job after the operator fixes the upstream issue. */
+  @Post('recharge-jobs/:id/retry')
+  @RequirePermissions('clients.recharge')
+  retryRechargeJob(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.syncService.retryRechargeJob(user, id);
   }
 }
