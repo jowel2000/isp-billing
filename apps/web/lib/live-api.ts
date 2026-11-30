@@ -1106,6 +1106,7 @@ export function setExecutionMode(mode: 'api' | 'ai') {
 }
 
 export type AiPlan = 'playwright' | 'llm';
+export type AiProvider = 'openai' | 'opencode-go' | 'opencode';
 export type LlmStatus =
   | 'ok'
   | 'missing'
@@ -1117,8 +1118,10 @@ export type LlmStatus =
 export interface AiStatus {
   plan: AiPlan;
   hasKey: boolean;
+  provider: AiProvider;
   baseUrl: string;
   model: string;
+  session: string;
   lastStatus: LlmStatus;
   lastCheckedAt: string | null;
   lastError: string | null;
@@ -1150,8 +1153,10 @@ export function setAiPlan(plan: AiPlan) {
 
 export function saveLlmKey(payload: {
   apiKey: string;
+  provider?: AiProvider;
   baseUrl?: string;
   model?: string;
+  session?: string;
 }) {
   return liveFetch<{ check: LlmKeyCheck; status: AiStatus }>('/ai/llm-key', {
     method: 'POST',

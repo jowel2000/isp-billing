@@ -13,6 +13,7 @@ import {
   LlmRequestError,
   type LlmCheckResult,
   type LlmCredentials,
+  type LlmProvider,
   type LlmStatus,
 } from './llm-client';
 
@@ -21,8 +22,11 @@ export type AiPlan = 'playwright' | 'llm';
 export interface AiStatus {
   plan: AiPlan;
   hasKey: boolean;
+  provider: LlmProvider;
   baseUrl: string;
   model: string;
+  /** OpenCode Go session; not a secret. Ignored by OpenAI-compatible providers. */
+  session: string;
   lastStatus: LlmStatus;
   lastCheckedAt: string | null;
   lastError: string | null;
@@ -36,8 +40,10 @@ export interface FailoverInfo {
 
 const SETTING_PLAN = 'ai_plan_mode';
 const SETTING_KEY = 'llm_api_key_enc';
+const SETTING_PROVIDER = 'llm_provider';
 const SETTING_BASE_URL = 'llm_base_url';
 const SETTING_MODEL = 'llm_model';
+const SETTING_SESSION = 'llm_opencode_session';
 const SETTING_STATUS = 'llm_last_status';
 const SETTING_CHECKED_AT = 'llm_last_checked_at';
 const SETTING_ERROR = 'llm_last_error';
@@ -45,15 +51,31 @@ const SETTING_ERROR = 'llm_last_error';
 const ALL_KEYS = [
   SETTING_PLAN,
   SETTING_KEY,
+  SETTING_PROVIDER,
   SETTING_BASE_URL,
   SETTING_MODEL,
+  SETTING_SESSION,
   SETTING_STATUS,
   SETTING_CHECKED_AT,
   SETTING_ERROR,
 ];
 
-const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
-const DEFAULT_MODEL = 'gpt-4o-mini';
+const PROVIDER_DEFAULTS: Record<
+  LlmProvider,
+  { baseUrl: string; model: string }
+> = {
+  openai: { baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
+  'opencode-go': {
+    baseUrl: 'https://opencode.ai/inference/go',
+    model: 'deepseek-v4.1-flash',
+  },
+  opencode: {
+    baseUrl: 'https://opencode.ai/inference',
+    model: 'deepseek-v4.1-flash',
+  },
+};
+
+const DEFAULT_OPENCODE_SESSION = 'ses_isp_recharge';
 const VALIDATION_TTL_MS = 10 * 60 * 1000;
 
 const VALID_STATUSES: LlmStatus[] = [
@@ -65,8 +87,25 @@ const VALID_STATUSES: LlmStatus[] = [
   'unknown',
 ];
 
-function normalizeBaseUrl(raw?: string | null): string {
-  const value = (raw?.trim() || DEFAULT_BASE_URL).replace(/\/+$/, '');
+function normalizeProvider(value?: string | null): LlmProvider {
+  const raw = (value ?? '').trim().toLowerCase();
+  if (raw === 'opencode-go' || raw === 'opencode' || raw === 'openai') return raw;
+  return 'openai';
+}
+
+function inferProvider(baseUrl?: string | null): LlmProvider {
+  const lower = (baseUrl ?? '').toLowerCase();
+  if (lower.includes('opencode.ai/inference/go')) return 'opencode-go';
+  if (lower.includes('opencode.ai/inference')) return 'opencode';
+  return 'openai';
+}
+
+function defaultFor(provider: LlmProvider) {
+  return PROVIDER_DEFAULTS[provider];
+}
+
+function normalizeBaseUrl(raw: string | null | undefined, provider: LlmProvider): string {
+  const value = (raw?.trim() || defaultFor(provider).baseUrl).replace(/\/+$/, '');
 
   let url: URL;
   try {
@@ -135,11 +174,19 @@ export class AiPlanService {
         ? 'unknown'
         : 'missing';
 
+    const rawBaseUrl = map.get(SETTING_BASE_URL);
+    const provider = map.get(SETTING_PROVIDER)
+      ? normalizeProvider(map.get(SETTING_PROVIDER))
+      : inferProvider(rawBaseUrl);
+    const defaults = defaultFor(provider);
+
     return {
       plan: map.get(SETTING_PLAN) === 'llm' ? 'llm' : 'playwright',
       hasKey,
-      baseUrl: map.get(SETTING_BASE_URL) || DEFAULT_BASE_URL,
-      model: map.get(SETTING_MODEL) || DEFAULT_MODEL,
+      provider,
+      baseUrl: rawBaseUrl || defaults.baseUrl,
+      model: map.get(SETTING_MODEL) || defaults.model,
+      session: map.get(SETTING_SESSION) || DEFAULT_OPENCODE_SESSION,
       lastStatus,
       lastCheckedAt: map.get(SETTING_CHECKED_AT) ?? null,
       lastError: map.get(SETTING_ERROR) ?? null,
@@ -233,7 +280,13 @@ export class AiPlanService {
 
   async saveKey(
     actor: AuthUser,
-    dto: { apiKey: string; baseUrl?: string | null; model?: string | null },
+    dto: {
+      apiKey: string;
+      provider?: string | null;
+      baseUrl?: string | null;
+      model?: string | null;
+      session?: string | null;
+    },
   ) {
     const apiKey = dto.apiKey.trim();
     if (!apiKey) throw new BadRequestException('API key is required');
@@ -241,14 +294,23 @@ export class AiPlanService {
       throw new BadRequestException('API key length looks invalid');
     }
 
-    const baseUrl = normalizeBaseUrl(dto.baseUrl);
-    const model = (dto.model?.trim() || DEFAULT_MODEL).slice(0, 120);
+    // Backward compatibility: if an old client sends only baseUrl, infer the
+    // provider from the endpoint instead of silently using the wrong path.
+    const provider = dto.provider
+      ? normalizeProvider(dto.provider)
+      : inferProvider(dto.baseUrl);
+    const defaults = defaultFor(provider);
+    const baseUrl = normalizeBaseUrl(dto.baseUrl, provider);
+    const model = (dto.model?.trim() || defaults.model).slice(0, 120);
+    const session = (dto.session?.trim() || DEFAULT_OPENCODE_SESSION).slice(0, 120);
     const encrypted = encryptString(apiKey);
 
     const writes = [
       [SETTING_KEY, encrypted],
+      [SETTING_PROVIDER, provider],
       [SETTING_BASE_URL, baseUrl],
       [SETTING_MODEL, model],
+      [SETTING_SESSION, session],
       [SETTING_STATUS, 'unknown'],
       [SETTING_CHECKED_AT, new Date().toISOString()],
       [SETTING_ERROR, ''],
@@ -270,7 +332,13 @@ export class AiPlanService {
           entityType: 'ai',
           entityId: SETTING_KEY,
           before: null,
-          after: JSON.stringify({ baseUrl, model, hasKey: true }),
+          after: JSON.stringify({
+            provider,
+            baseUrl,
+            model,
+            session,
+            hasKey: true,
+          }),
         },
       }),
     ]);
@@ -358,10 +426,18 @@ export class AiPlanService {
       };
     }
 
+    const rawBaseUrl = map.get(SETTING_BASE_URL);
+    const provider = map.get(SETTING_PROVIDER)
+      ? normalizeProvider(map.get(SETTING_PROVIDER))
+      : inferProvider(rawBaseUrl);
+    const defaults = defaultFor(provider);
+
     const result = await this.llm.checkKey({
       apiKey,
-      baseUrl: map.get(SETTING_BASE_URL) || DEFAULT_BASE_URL,
-      model: map.get(SETTING_MODEL) || DEFAULT_MODEL,
+      provider,
+      baseUrl: rawBaseUrl || defaults.baseUrl,
+      model: map.get(SETTING_MODEL) || defaults.model,
+      session: map.get(SETTING_SESSION) || DEFAULT_OPENCODE_SESSION,
     });
 
     await this.writeStatus(tenantId, result.status, result.httpStatus, result.message);
@@ -431,10 +507,18 @@ export class AiPlanService {
     if (!encrypted) {
       throw new ConflictException('LLM API key is not configured');
     }
+    const rawBaseUrl = map.get(SETTING_BASE_URL);
+    const provider = map.get(SETTING_PROVIDER)
+      ? normalizeProvider(map.get(SETTING_PROVIDER))
+      : inferProvider(rawBaseUrl);
+    const defaults = defaultFor(provider);
+
     return {
       apiKey: decryptString(encrypted),
-      baseUrl: map.get(SETTING_BASE_URL) || DEFAULT_BASE_URL,
-      model: map.get(SETTING_MODEL) || DEFAULT_MODEL,
+      provider,
+      baseUrl: rawBaseUrl || defaults.baseUrl,
+      model: map.get(SETTING_MODEL) || defaults.model,
+      session: map.get(SETTING_SESSION) || DEFAULT_OPENCODE_SESSION,
     };
   }
 

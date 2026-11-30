@@ -12,10 +12,15 @@ export type LlmStatus =
   | 'rate_limited'
   | 'unknown';
 
+export type LlmProvider = 'openai' | 'opencode-go' | 'opencode';
+
 export interface LlmCredentials {
+  provider: LlmProvider;
   baseUrl: string;
   apiKey: string;
   model: string;
+  /** Required by OpenCode Go; ignored by OpenAI-compatible providers. */
+  session?: string;
 }
 
 export interface LlmCheckResult {
@@ -88,6 +93,34 @@ function parseJsonObject(raw: string): Record<string, unknown> | null {
   } catch {
     return null;
   }
+}
+
+const OPENCODE_USER_AGENT = 'JR-Communication-Recharge-AI/1.0';
+const DEFAULT_OPENCODE_SESSION = 'ses_isp_recharge';
+
+function trimSlashes(value: string): string {
+  return value.replace(/\/+$/, '');
+}
+
+/**
+ * OpenCode Go/PAYG expose the OpenAI-compatible API below
+ * /openai/v1/chat/completions, not /chat/completions. Accept either the
+ * provider root or a full endpoint from the operator and normalize it.
+ */
+function chatCompletionsUrl(credentials: LlmCredentials): string {
+  const base = trimSlashes(credentials.baseUrl);
+
+  if (credentials.provider === 'opencode-go' || credentials.provider === 'opencode') {
+    const root = base
+      .replace(/\/openai\/v1\/chat\/completions$/i, '')
+      .replace(/\/openai\/v1$/i, '')
+      .replace(/\/chat\/completions$/i, '');
+    return `${root}/openai/v1/chat/completions`;
+  }
+
+  if (/\/chat\/completions$/i.test(base)) return base;
+  if (/\/v1$/i.test(base)) return `${base}/chat/completions`;
+  return `${base}/v1/chat/completions`;
 }
 
 @Injectable()
@@ -222,12 +255,21 @@ export class LlmClient {
     const timer = setTimeout(() => controller.abort(), 15_000);
 
     try {
-      const response = await fetch(`${credentials.baseUrl}/chat/completions`, {
+      const isOpenCode =
+        credentials.provider === 'opencode-go' || credentials.provider === 'opencode';
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${credentials.apiKey}`,
+        'User-Agent': OPENCODE_USER_AGENT,
+      };
+      if (isOpenCode) {
+        headers['x-opencode-session'] =
+          credentials.session || DEFAULT_OPENCODE_SESSION;
+      }
+
+      const response = await fetch(chatCompletionsUrl(credentials), {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${credentials.apiKey}`,
-        },
+        headers,
         body: JSON.stringify(body),
         signal: controller.signal,
       });

@@ -12,6 +12,7 @@ import {
   setAiPlan,
   validateLlmKey,
   type AiPlan,
+  type AiProvider,
   type AiStatus,
   type LlmStatus,
 } from '@/lib/live-api';
@@ -29,6 +30,42 @@ function statusTone(status: LlmStatus) {
   if (status === 'ok') return 'green';
   if (status === 'unknown') return 'amber';
   return 'red';
+}
+
+const PROVIDERS: Array<{
+  value: AiProvider;
+  label: string;
+  baseUrl: string;
+  model: string;
+  keyPlaceholder: string;
+}> = [
+  {
+    value: 'openai',
+    label: 'OpenAI-compatible',
+    baseUrl: 'https://api.openai.com/v1',
+    model: 'gpt-4o-mini',
+    keyPlaceholder: 'sk-...',
+  },
+  {
+    value: 'opencode-go',
+    label: 'OpenCode.ai Go',
+    baseUrl: 'https://opencode.ai/inference/go',
+    model: 'deepseek-v4.1-flash',
+    keyPlaceholder: 'oc_sk_...',
+  },
+  {
+    value: 'opencode',
+    label: 'OpenCode.ai Pay-as-you-go',
+    baseUrl: 'https://opencode.ai/inference',
+    model: 'deepseek-v4.1-flash',
+    keyPlaceholder: 'oc_sk_...',
+  },
+];
+
+const DEFAULT_OPENCODE_SESSION = 'ses_isp_recharge';
+
+function providerDefaults(provider: AiProvider) {
+  return PROVIDERS.find((item) => item.value === provider) ?? PROVIDERS[0];
 }
 
 function Toggle({
@@ -70,7 +107,19 @@ export default function AiControlPage() {
   const [showKey, setShowKey] = useState(false);
   const [keySaving, setKeySaving] = useState(false);
   const [validating, setValidating] = useState(false);
-  const [keyForm, setKeyForm] = useState({ apiKey: '', baseUrl: '', model: '' });
+  const [keyForm, setKeyForm] = useState<{
+    apiKey: string;
+    provider: AiProvider | '';
+    baseUrl: string;
+    model: string;
+    session: string;
+  }>({
+    apiKey: '',
+    provider: '',
+    baseUrl: '',
+    model: '',
+    session: DEFAULT_OPENCODE_SESSION,
+  });
 
   const [toast, setToast] = useState<{ message: string; error?: boolean } | null>(null);
 
@@ -89,8 +138,10 @@ export default function AiControlPage() {
       setMasterMode(mode?.mode ?? null);
       setKeyForm((current) => ({
         apiKey: current.apiKey,
+        provider: current.provider || nextStatus.provider,
         baseUrl: current.baseUrl || nextStatus.baseUrl,
         model: current.model || nextStatus.model,
+        session: current.session || nextStatus.session || DEFAULT_OPENCODE_SESSION,
       }));
     } catch (error) {
       setToast({
@@ -165,19 +216,36 @@ export default function AiControlPage() {
     }
   }
 
+  function changeProvider(provider: AiProvider) {
+    const defaults = providerDefaults(provider);
+    setKeyForm((current) => ({
+      ...current,
+      provider,
+      baseUrl: defaults.baseUrl,
+      model: defaults.model,
+      session: current.session || DEFAULT_OPENCODE_SESSION,
+    }));
+  }
+
   async function submitKey() {
     if (keySaving) return;
     if (!keyForm.apiKey.trim()) {
       setToast({ message: 'API key দিন', error: true });
       return;
     }
+    const provider = keyForm.provider || status?.provider || 'openai';
 
     setKeySaving(true);
     try {
       const result = await saveLlmKey({
         apiKey: keyForm.apiKey.trim(),
+        provider,
         baseUrl: keyForm.baseUrl.trim() || undefined,
         model: keyForm.model.trim() || undefined,
+        session:
+          provider === 'openai'
+            ? undefined
+            : keyForm.session.trim() || DEFAULT_OPENCODE_SESSION,
       });
       setStatus(result.status);
       setKeyForm((current) => ({ ...current, apiKey: '' }));
@@ -383,7 +451,9 @@ export default function AiControlPage() {
                 <div className="demo-card-head">
                   <div>
                     <h3>LLM API Key Configuration</h3>
-                    <p>OpenAI-compatible endpoint · key encrypted at rest</p>
+                    <p>
+                      OpenAI-compatible / OpenCode.ai Go · key encrypted at rest
+                    </p>
                   </div>
                   <span
                     className={`demo-badge ${
@@ -404,8 +474,29 @@ export default function AiControlPage() {
 
                 <div className="live-form-grid">
                   <div className="live-field full">
+                    <label htmlFor="llm-provider">Provider</label>
+                    <select
+                      id="llm-provider"
+                      value={keyForm.provider || status?.provider || 'openai'}
+                      onChange={(event) =>
+                        changeProvider(event.target.value as AiProvider)
+                      }
+                    >
+                      {PROVIDERS.map((provider) => (
+                        <option key={provider.value} value={provider.value}>
+                          {provider.label}
+                        </option>
+                      ))}
+                    </select>
+                    <small>
+                      OpenCode.ai Go/PAYG আলাদা endpoint path ও{' '}
+                      <code>x-opencode-session</code> header ব্যবহার করে।
+                    </small>
+                  </div>
+
+                  <div className="live-field full">
                     <label htmlFor="llm-api-key">API Key</label>
-                    <div className="ai-key-row">
+                    <div className="ai-key-row" data-no-translate>
                       <input
                         id="llm-api-key"
                         type={showKey ? 'text' : 'password'}
@@ -414,7 +505,9 @@ export default function AiControlPage() {
                         placeholder={
                           status?.hasKey
                             ? '•••••••• saved — replace করতে নতুন key দিন'
-                            : 'sk-...'
+                            : providerDefaults(
+                                keyForm.provider || status?.provider || 'openai',
+                              ).keyPlaceholder
                         }
                         onChange={(event) =>
                           setKeyForm((current) => ({
@@ -443,7 +536,11 @@ export default function AiControlPage() {
                     <input
                       id="llm-base-url"
                       value={keyForm.baseUrl}
-                      placeholder="https://api.openai.com/v1"
+                      placeholder={
+                        providerDefaults(
+                          keyForm.provider || status?.provider || 'openai',
+                        ).baseUrl
+                      }
                       onChange={(event) =>
                         setKeyForm((current) => ({
                           ...current,
@@ -459,7 +556,11 @@ export default function AiControlPage() {
                     <input
                       id="llm-model"
                       value={keyForm.model}
-                      placeholder="gpt-4o-mini"
+                      placeholder={
+                        providerDefaults(
+                          keyForm.provider || status?.provider || 'openai',
+                        ).model
+                      }
                       onChange={(event) =>
                         setKeyForm((current) => ({
                           ...current,
@@ -467,8 +568,32 @@ export default function AiControlPage() {
                         }))
                       }
                     />
-                    <small>OpenAI-compatible chat model</small>
+                    <small>
+                      OpenAI-compatible chat model · OpenCode Go default
+                      deepseek-v4.1-flash
+                    </small>
                   </div>
+
+                  {(keyForm.provider || status?.provider) !== 'openai' ? (
+                    <div className="live-field full">
+                      <label htmlFor="llm-session">OpenCode Session ID</label>
+                      <input
+                        id="llm-session"
+                        value={keyForm.session}
+                        placeholder={DEFAULT_OPENCODE_SESSION}
+                        onChange={(event) =>
+                          setKeyForm((current) => ({
+                            ...current,
+                            session: event.target.value,
+                          }))
+                        }
+                      />
+                      <small>
+                        OpenCode Go-এর জন্য required header; default{' '}
+                        {DEFAULT_OPENCODE_SESSION}
+                      </small>
+                    </div>
+                  ) : null}
                 </div>
 
                 {status?.lastError ? (
@@ -536,9 +661,24 @@ export default function AiControlPage() {
                   <strong>{status?.hasKey ? 'Saved' : 'Not set'}</strong>
                 </div>
                 <div className="ai-status-row">
+                  <span>Provider</span>
+                  <strong>
+                    {status
+                      ? PROVIDERS.find((item) => item.value === status.provider)
+                          ?.label ?? status.provider
+                      : '—'}
+                  </strong>
+                </div>
+                <div className="ai-status-row">
                   <span>Model</span>
                   <strong>{status?.model ?? '—'}</strong>
                 </div>
+                {status?.provider !== 'openai' ? (
+                  <div className="ai-status-row">
+                    <span>Session</span>
+                    <strong>{status?.session || DEFAULT_OPENCODE_SESSION}</strong>
+                  </div>
+                ) : null}
                 <div className="ai-status-row">
                   <span>Base URL</span>
                   <strong style={{ wordBreak: 'break-all', textAlign: 'right' }}>
