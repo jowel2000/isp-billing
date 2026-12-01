@@ -18,3 +18,8 @@ apps/web/.next/
 .idea/
 .vscode/
 *.tsbuildinfo
+.env.*
+!.env.example
+*.bak
+*.save
+*vps_key*
