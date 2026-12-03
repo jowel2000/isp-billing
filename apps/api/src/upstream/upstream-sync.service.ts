@@ -1637,16 +1637,28 @@ export class UpstreamSyncService implements OnModuleInit {
                 })
               : null;
 
-            const existing = await this.prisma.client.findFirst({
-              where: {
-                tenantId,
-                OR: [
-                  { upstreamId: upstreamId || '__none__' },
-                  { mobile: mobile || '__none__' },
-                ],
-              },
-              select: { id: true, upstreamId: true },
-            });
+            // Prefer the stable upstream id. Multiple upstream clients can
+            // share a mobile number, so a broad id-or-mobile lookup merges
+            // distinct clients into one local record. Mobile is only a
+            // fallback for legacy rows/clients that have no upstream id.
+            const byUpstreamId = upstreamId
+              ? await this.prisma.client.findFirst({
+                  where: { tenantId, upstreamId },
+                  select: { id: true, upstreamId: true },
+                })
+              : null;
+            const existing =
+              byUpstreamId ??
+              (mobile
+                ? await this.prisma.client.findFirst({
+                    where: {
+                      tenantId,
+                      mobile,
+                      OR: [{ upstreamId: null }, { upstreamId: '' }],
+                    },
+                    select: { id: true, upstreamId: true },
+                  })
+                : null);
 
             if (existing) {
               await this.prisma.client.update({
