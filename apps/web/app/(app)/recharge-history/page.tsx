@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ClientSearchSelect } from '@/components/client-search-select';
 import { Icon } from '@/components/icon';
 import { PaginationBar, type PageSize } from '@/components/pagination-bar';
@@ -36,7 +36,9 @@ export default function RechargeHistoryPage() {
   const [to, setTo] = useState('');
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState<PageSize>(10);
-  const [rows, setRows] = useState<Array<RechargeJobRecord | LedgerEntryRecord>>([]);
+  const [rechargeRows, setRechargeRows] = useState<RechargeJobRecord[]>([]);
+  const [ledgerRows, setLedgerRows] = useState<LedgerEntryRecord[]>([]);
+  const requestIdRef = useRef(0);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
@@ -66,11 +68,14 @@ export default function RechargeHistoryPage() {
     const fromIso = from ? new Date(`${from}T00:00:00`).toISOString() : undefined;
     const toIso = to ? new Date(`${to}T23:59:59`).toISOString() : undefined;
 
+    const requestId = ++requestIdRef.current;
+
     try {
       if (limit === 'all') {
         const collected: Array<RechargeJobRecord | LedgerEntryRecord> = [];
         let current = 1;
         let pages = 1;
+        let totalCount = 0;
         do {
           const result =
             tab === 'recharge'
@@ -89,12 +94,18 @@ export default function RechargeHistoryPage() {
                   from: fromIso,
                   to: toIso,
                 });
+          if (requestId !== requestIdRef.current) return;
           collected.push(...result.data);
           pages = Math.max(1, result.totalPages);
-          if (current === 1) setTotal(result.total);
+          if (current === 1) totalCount = result.total;
           current += 1;
         } while (current <= pages);
-        setRows(collected);
+        if (tab === 'recharge') {
+          setRechargeRows(collected as RechargeJobRecord[]);
+        } else {
+          setLedgerRows(collected as LedgerEntryRecord[]);
+        }
+        setTotal(totalCount);
         setTotalPages(1);
       } else if (tab === 'recharge') {
         const result = await getRechargeHistory({
@@ -105,7 +116,8 @@ export default function RechargeHistoryPage() {
           from: fromIso,
           to: toIso,
         });
-        setRows(result.data);
+        if (requestId !== requestIdRef.current) return;
+        setRechargeRows(result.data);
         setTotal(result.total);
         setTotalPages(Math.max(1, result.totalPages));
       } else {
@@ -116,15 +128,18 @@ export default function RechargeHistoryPage() {
           from: fromIso,
           to: toIso,
         });
-        setRows(result.data);
+        if (requestId !== requestIdRef.current) return;
+        setLedgerRows(result.data);
         setTotal(result.total);
         setTotalPages(Math.max(1, result.totalPages));
       }
     } catch (err) {
+      if (requestId !== requestIdRef.current) return;
       setError(err instanceof Error ? err.message : 'হিস্ট্রি লোড করা যায়নি');
-      setRows([]);
+      if (tab === 'recharge') setRechargeRows([]);
+      else setLedgerRows([]);
     } finally {
-      setLoading(false);
+      if (requestId === requestIdRef.current) setLoading(false);
     }
   }, [tab, page, limit, clientId, status, from, to, canRecharge, canLedger]);
 
@@ -141,8 +156,7 @@ export default function RechargeHistoryPage() {
     );
   }
 
-  const rechargeRows = rows as RechargeJobRecord[];
-  const ledgerRows = rows as LedgerEntryRecord[];
+  const currentRows = tab === 'recharge' ? rechargeRows : ledgerRows;
   const pageAmount = rechargeRows.reduce((sum, row) => sum + Number(row.amount), 0);
   const pageCost = rechargeRows.reduce(
     (sum, row) => sum + Number(row.upstreamCostPaisa),
@@ -303,6 +317,8 @@ export default function RechargeHistoryPage() {
                 className={`demo-tab ${tab === 'recharge' ? 'active' : ''}`}
                 type="button"
                 onClick={() => {
+                  if (tab === 'recharge') return;
+                  setLoading(true);
                   setTab('recharge');
                   setPage(1);
                 }}
@@ -315,6 +331,8 @@ export default function RechargeHistoryPage() {
                 className={`demo-tab ${tab === 'ledger' ? 'active' : ''}`}
                 type="button"
                 onClick={() => {
+                  if (tab === 'ledger') return;
+                  setLoading(true);
                   setTab('ledger');
                   setPage(1);
                 }}
@@ -350,7 +368,7 @@ export default function RechargeHistoryPage() {
           </div>
         ) : error ? (
           <div className="live-error">{error}</div>
-        ) : rows.length === 0 ? (
+        ) : currentRows.length === 0 ? (
           <div className="live-empty">কোনো এন্ট্রি পাওয়া যায়নি।</div>
         ) : tab === 'recharge' ? (
           <>
@@ -487,8 +505,12 @@ export default function RechargeHistoryPage() {
                         </span>
                       </td>
                       <td>
-                        <span className="demo-cell-main">{row.account.code}</span>
-                        <span className="demo-cell-sub">{row.account.name}</span>
+                        <span className="demo-cell-main">
+                          {row.account?.code ?? '—'}
+                        </span>
+                        <span className="demo-cell-sub">
+                          {row.account?.name ?? '—'}
+                        </span>
                       </td>
                       <td>{Number(row.debit) > 0 ? formatPaisa(row.debit) : '—'}</td>
                       <td className="amount">
