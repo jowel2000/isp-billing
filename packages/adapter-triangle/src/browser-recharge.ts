@@ -376,6 +376,26 @@ export async function browserRecharge(
   return { login, details };
 }
 
+async function waitForPanelUsername(
+  page: Page,
+  username: string,
+  timeoutMs = 5_000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const text = await page.locator('body').innerText().catch(() => '');
+    if (text.includes(username)) return;
+
+    const values = await page
+      .locator('input')
+      .evaluateAll((nodes: any[]) => nodes.map((node) => String(node.value ?? '')).join(' '))
+      .catch(() => '');
+    if (values.includes(username)) return;
+
+    await page.waitForTimeout(100);
+  }
+}
+
 async function performRecharge(
   page: Page,
   options: BrowserRechargeOptions,
@@ -388,6 +408,10 @@ async function performRecharge(
     timeout: 45_000,
   });
   await page.waitForLoadState('networkidle', { timeout: 20_000 }).catch(() => undefined);
+
+  // The panel renders client details shortly after the SPA's network settles.
+  // Without this wait a correct page can be rejected as USERNAME_MISMATCH.
+  await waitForPanelUsername(page, options.panelUsername);
 
   // ---- Pre-submit verification: correct account? -------------------------
   const pageText = await page.locator('body').innerText();
