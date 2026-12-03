@@ -253,7 +253,7 @@ export default function LiveReportsPage() {
                           <td>
                             <span className="demo-cell-main">{item.client?.name ?? '—'}</span>
                             <span className="demo-cell-sub">
-                              {item.client?.publicId ?? '—'}
+                              {item.client?.paymentCode ?? '—'}
                             </span>
                           </td>
                           <td className="mono">{item.number}</td>

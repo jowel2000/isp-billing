@@ -96,7 +96,7 @@ export function CreateInvoiceModal({ clients, onClose, onSaved }: CreateInvoiceM
                 <option value="">— ক্লায়েন্ট নির্বাচন করুন —</option>
                 {clients.map((client) => (
                   <option key={client.id} value={client.id}>
-                    {client.name} · {client.publicId} · {client.mobile}
+                    {client.name} · Ref {client.paymentCode ?? '—'} · {client.mobile}
                   </option>
                 ))}
               </select>

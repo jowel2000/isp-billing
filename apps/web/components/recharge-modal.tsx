@@ -167,7 +167,7 @@ export function RechargeModal({ client, payment, onClose, onSaved }: RechargeMod
             <div className="live-form-grid">
               <div className="live-field full">
                 <label htmlFor="recharge-search">
-                  ক্লায়েন্ট সার্চ (নাম / মোবাইল / ৪-ডিজিট User ID)
+                  ক্লায়েন্ট সার্চ (নাম / মোবাইল / ৪-ডিজিট Reference)
                 </label>
                 <div style={{ display: 'flex', gap: 8 }}>
                   <input
@@ -198,7 +198,7 @@ export function RechargeModal({ client, payment, onClose, onSaved }: RechargeMod
                   <thead>
                     <tr>
                       <th>Client</th>
-                      <th>User ID</th>
+                      <th>Reference</th>
                       <th>Area</th>
                       <th>Package</th>
                       <th>Action</th>
@@ -237,7 +237,7 @@ export function RechargeModal({ client, payment, onClose, onSaved }: RechargeMod
               style={{ marginBottom: 14, display: 'flex', justifyContent: 'space-between', gap: 10 }}
             >
               <span>
-                <strong>{selectedClient.name}</strong> · {selectedClient.publicId} · User ID{' '}
+                <strong>{selectedClient.name}</strong> · Reference{' '}
                 {selectedClient.paymentCode ?? '—'}
               </span>
               {!client ? (

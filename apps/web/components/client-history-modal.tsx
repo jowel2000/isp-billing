@@ -54,15 +54,9 @@ export function ClientHistoryModal({
           <div>
             <h3>Recharge History — {client.name}</h3>
             <p>
-              Client ID:{' '}
-              <strong data-no-translate>{client.publicId}</strong>
-              {client.paymentCode ? (
-                <>
-                  {' · Ref '}
-                  <span data-no-translate>{client.paymentCode}</span>
-                </>
-              ) : null}{' '}
-              · {client.mobile}
+              Reference:{' '}
+              <strong data-no-translate>{client.paymentCode ?? '—'}</strong> ·{' '}
+              {client.mobile}
             </p>
           </div>
           <button className="live-modal-close" type="button" onClick={onClose}>

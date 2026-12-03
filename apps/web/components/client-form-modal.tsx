@@ -77,10 +77,10 @@ export function ClientFormModal({
 
       if (mode === 'add') {
         const created = await createClient(payload);
-        onSaved(`ক্লায়েন্ট তৈরি হয়েছে — ${created.publicId}`);
+        onSaved(`ক্লায়েন্ট তৈরি হয়েছে — Ref ${created.paymentCode ?? '—'}`);
       } else if (client) {
         const updated = await updateClient(client.id, payload);
-        onSaved(`ক্লায়েন্ট আপডেট হয়েছে — ${updated.publicId}`);
+        onSaved(`ক্লায়েন্ট আপডেট হয়েছে — Ref ${updated.paymentCode ?? '—'}`);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'সেভ করা যায়নি');
@@ -97,8 +97,8 @@ export function ClientFormModal({
             <h3>{mode === 'add' ? 'নতুন ক্লায়েন্ট' : 'ক্লায়েন্ট এডিট'}</h3>
             <p>
               {mode === 'add'
-                ? 'Client ID স্বয়ংক্রিয়ভাবে তৈরি হবে। PPPoE/NID এনক্রিপ্ট করে সেভ হবে।'
-                : `${client?.publicId ?? ''} · খালি রাখলে পুরনো মান অপরিবর্তিত থাকবে।`}
+                ? 'Reference নম্বর স্বয়ংক্রিয়ভাবে তৈরি হবে। PPPoE/NID এনক্রিপ্ট করে সেভ হবে।'
+                : `Ref ${client?.paymentCode ?? '—'} · খালি রাখলে পুরনো মান অপরিবর্তিত থাকবে।`}
             </p>
           </div>
           <button className="live-modal-close" type="button" onClick={onClose}>

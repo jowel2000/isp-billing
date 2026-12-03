@@ -341,7 +341,9 @@ export default function LiveInvoicesPage() {
                       </td>
                       <td>
                         <span className="demo-cell-main">{invoice.client?.name ?? '—'}</span>
-                        <span className="demo-cell-sub">{invoice.client?.publicId ?? '—'}</span>
+                        <span className="demo-cell-sub">
+                          {invoice.client?.paymentCode ?? '—'}
+                        </span>
                       </td>
                       <td>{formatDate(invoice.dueDate)}</td>
                       <td>{formatPaisa(invoice.subtotal)}</td>
@@ -436,7 +438,8 @@ export default function LiveInvoicesPage() {
               <div>
                 <h3>{detail.number}</h3>
                 <p>
-                  {detail.client?.name ?? '—'} · {detail.client?.publicId ?? '—'}
+                  {detail.client?.name ?? '—'} · Ref{' '}
+                  {detail.client?.paymentCode ?? '—'}
                 </p>
               </div>
               <button

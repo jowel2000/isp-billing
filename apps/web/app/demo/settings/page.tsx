@@ -60,7 +60,7 @@ export default function DemoSettingsPage() {
               <label htmlFor="instructions">Payment Instructions</label>
               <textarea
                 id="instructions"
-                defaultValue="bKash Merchant-এ Send Money করে Trx ID ও Sender Number পোর্টালে submit করুন। Reference-এ আপনার Client ID লিখুন।"
+                defaultValue="bKash Merchant-এ Send Money করে Trx ID ও Sender Number পোর্টালে submit করুন। Reference-এ আপনার ৪-ডিজিট Reference নম্বর লিখুন।"
               />
             </div>
 

@@ -115,7 +115,7 @@ transfers, cash-outs and promotional SMS are ignored.
 
 For a payment to auto-verify and recharge:
 
-1. The customer must put their **4-digit User ID** in the MFS
+1. The customer must put their **4-digit Reference number** in the MFS
    `Reference` field while sending money.
 2. The SMS must contain that reference (for example `Ref: 1000`), the amount
    and a `TrxID`.

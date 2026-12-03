@@ -190,7 +190,7 @@ export default function ClientPortalPage() {
               <div className="demo-card-head">
                 <div>
                   <h3>Client Profile</h3>
-                  <p>{client.publicId}</p>
+                  <p>Reference: {client.paymentCode ?? '—'}</p>
                 </div>
                 <span className={`demo-badge ${statusTone(client.status)}`}>
                   {displayStatus(client.status)}
@@ -204,7 +204,7 @@ export default function ClientPortalPage() {
                       <td className="demo-cell-main">{client.name}</td>
                     </tr>
                     <tr>
-                      <td className="demo-cell-sub">User ID (Reference)</td>
+                      <td className="demo-cell-sub">Reference</td>
                       <td className="mono">{client.paymentCode ?? '—'}</td>
                     </tr>
                     <tr>
@@ -563,7 +563,7 @@ export default function ClientPortalPage() {
               ) : null}
 
               <div className="live-field full">
-                <label htmlFor="portal-reference">Reference (আপনার ৪-ডিজিট User ID)</label>
+                <label htmlFor="portal-reference">Reference (আপনার ৪-ডিজিট নম্বর)</label>
                 <input
                   id="portal-reference"
                   value={referenceCode}
@@ -572,7 +572,7 @@ export default function ClientPortalPage() {
                 />
                 <small>
                   Send Money করার সময় bKash/Nagad/Rocket-এর Reference ঘরে এই
-                  ৪-ডিজিট ID দিন। SMS-এ মিললে auto verify হবে।
+                  ৪-ডিজিট Reference দিন। SMS-এ মিললে auto verify হবে।
                 </small>
               </div>
               <div className="live-field">
@@ -596,7 +596,7 @@ export default function ClientPortalPage() {
 
             <div className="demo-note" style={{ marginTop: 12 }}>
               <strong>গুরুত্বপূর্ণ:</strong> উপরের নম্বরে Send Money করার সময়
-              bKash/Nagad/Rocket-এর Reference ঘরে আপনার ৪-ডিজিট User ID লিখুন।
+              bKash/Nagad/Rocket-এর Reference ঘরে আপনার ৪-ডিজিট Reference নম্বর লিখুন।
               SMS-এ reference মিললে payment auto-verify হয়ে recharge হবে এবং
               invoice print করা যাবে। না মিললে Review-এ যাবে। Invoice:{' '}
               {payInvoice.number}

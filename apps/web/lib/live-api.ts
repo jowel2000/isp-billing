@@ -84,7 +84,13 @@ export interface ApiPayment {
   verifiedBy?: string | null;
   rejectReason?: string | null;
   createdAt: string;
-  client?: { id: string; name: string; publicId: string; mobile: string };
+  client?: {
+    id: string;
+    name: string;
+    publicId: string;
+    paymentCode: string | null;
+    mobile: string;
+  };
   invoice?: { id: string; number: string; total: number; dueAmount: number } | null;
 }
 
@@ -113,7 +119,13 @@ export interface ApiInvoice {
   dueDate?: string | null;
   createdAt: string;
   notes?: string | null;
-  client?: { id: string; name: string; publicId: string; mobile?: string };
+  client?: {
+    id: string;
+    name: string;
+    publicId: string;
+    paymentCode: string | null;
+    mobile?: string;
+  };
   items?: Array<{
     id: string;
     description: string;
@@ -166,7 +178,13 @@ export interface DueReport {
     number: string;
     dueAmount: number;
     dueDate: string | null;
-    client: { id: string; name: string; publicId: string; area?: { name: string } | null };
+    client: {
+      id: string;
+      name: string;
+      publicId: string;
+      paymentCode: string | null;
+      area?: { name: string } | null;
+    };
   }>;
 }
 

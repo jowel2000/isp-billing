@@ -110,7 +110,7 @@ export function ManualPaymentModal({ onClose, onSaved }: ManualPaymentModalProps
                   setInvoiceId('');
                   setAmountTaka('');
                 }}
-                placeholder="নাম / Client ID / Username / মোবাইল…"
+                placeholder="নাম / Reference / Username / মোবাইল…"
               />
             </div>
 

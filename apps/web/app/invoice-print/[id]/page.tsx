@@ -123,7 +123,7 @@ export default function InvoicePrintPage() {
           <div>
             <h3>Billed To</h3>
             <p className="invoice-print-strong">{invoice.client?.name ?? '—'}</p>
-            <p>Client ID: {invoice.client?.publicId ?? '—'}</p>
+            <p>Reference: {invoice.client?.paymentCode ?? '—'}</p>
             {invoice.client?.mobile ? <p>Mobile: {invoice.client.mobile}</p> : null}
           </div>
           <div className="invoice-print-meta-right">

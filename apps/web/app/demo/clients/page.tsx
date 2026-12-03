@@ -88,7 +88,7 @@ export default function DemoClientsPage() {
           <div className="demo-toolbar">
             <div className="demo-search-input">
               <Icon name="search" size={15} />
-              <input placeholder="নাম, Client ID বা মোবাইল…" />
+              <input placeholder="নাম, Reference বা মোবাইল…" />
             </div>
             <select className="demo-select" defaultValue="সব এরিয়া" aria-label="Area">
               {areaOptions.map((area) => (
@@ -190,7 +190,7 @@ export default function DemoClientsPage() {
 
       <div className="demo-note">
         <strong>ডেমো:</strong> এখানে মক ক্লায়েন্ট দেখানো হচ্ছে। আসল সিঙ্ক হলে Upstream
-        প্যানেলের Client ID, PPPoE username, IP, MAC, লগইন হিস্ট্রি এখানে আসবে।
+        প্যানেলের Reference, PPPoE username, IP, MAC, লগইন হিস্ট্রি এখানে আসবে।
         <Link href="/demo/payments" className="demo-card-link" style={{ marginLeft: 8 }}>
           পেমেন্ট দেখুন <Icon name="chevron-right" size={12} />
         </Link>

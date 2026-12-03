@@ -63,14 +63,8 @@ export function ClientPasswordModal({
           <div>
             <h3>Client Portal Password</h3>
             <p>
-              {client.name} · Client ID{' '}
-              <span data-no-translate>{client.publicId}</span>
-              {client.paymentCode ? (
-                <>
-                  {' · Login ID '}
-                  <span data-no-translate>{client.paymentCode}</span>
-                </>
-              ) : null}
+              {client.name} · Reference{' '}
+              <span data-no-translate>{client.paymentCode ?? '—'}</span>
             </p>
           </div>
           <button className="live-modal-close" type="button" onClick={onClose}>

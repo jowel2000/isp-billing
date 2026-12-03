@@ -206,7 +206,7 @@ export default function DemoPaymentsPage() {
             Merchant · JR COMMUNICATION
           </p>
           <div className="demo-note" style={{ marginTop: 12 }}>
-            ক্লায়েন্ট পেমেন্টের সময় <strong>Client ID / Invoice No</strong> রেফারেন্স
+            ক্লায়েন্ট পেমেন্টের সময় <strong>Reference / Invoice No</strong> রেফারেন্স
             হিসেবে দেবে।
           </div>
         </article>

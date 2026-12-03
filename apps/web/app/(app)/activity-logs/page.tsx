@@ -327,7 +327,7 @@ export default function ActivityLogsPage() {
                             {entry.client?.name ?? '—'}
                           </span>
                           <span className="demo-cell-sub" data-no-translate>
-                            {entry.client?.publicId ?? entry.clientId ?? '—'}
+                            {entry.client?.paymentCode ?? entry.clientId ?? '—'}
                           </span>
                         </td>
                       ) : null}

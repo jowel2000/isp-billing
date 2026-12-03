@@ -240,7 +240,7 @@ export class InvoicesService {
         skip: (page - 1) * limit,
         take: limit,
         include: {
-          client: { select: { id: true, name: true, publicId: true, mobile: true } },
+          client: { select: { id: true, name: true, publicId: true, paymentCode: true, mobile: true } },
           items: true,
         },
       }),

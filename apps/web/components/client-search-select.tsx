@@ -127,8 +127,7 @@ export function ClientSearchSelect({
             <>
               <strong>{selected.name}</strong>
               <small data-no-translate>
-                {selected.publicId}
-                {selected.paymentCode ? ` · Ref ${selected.paymentCode}` : ''}
+                Ref {selected.paymentCode ?? '—'}
               </small>
             </>
           ) : (
@@ -146,7 +145,7 @@ export function ClientSearchSelect({
               ref={inputRef}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="নাম, Client ID, username বা মোবাইল…"
+              placeholder="নাম, Reference, username বা মোবাইল…"
               onKeyDown={(event) => {
                 if (event.key === 'ArrowDown') {
                   event.preventDefault();
@@ -193,8 +192,7 @@ export function ClientSearchSelect({
                 >
                   <strong>{client.name}</strong>
                   <small data-no-translate>
-                    {client.publicId}
-                    {client.paymentCode ? ` · Ref ${client.paymentCode}` : ''}
+                    Ref {client.paymentCode ?? '—'}
                     {client.pppoeUsername ? ` · ${client.pppoeUsername}` : ''}
                   </small>
                 </button>

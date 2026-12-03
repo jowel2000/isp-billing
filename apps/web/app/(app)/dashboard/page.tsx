@@ -487,7 +487,9 @@ export default function LiveDashboardPage() {
                               {payment.client?.name ?? '—'}
                             </span>
                             <span className="demo-cell-sub">
-                              {payment.client?.publicId ?? payment.referenceCode ?? '—'}
+                              {payment.client?.paymentCode ??
+                                payment.referenceCode ??
+                                '—'}
                             </span>
                           </td>
                           <td>
@@ -589,7 +591,7 @@ export default function LiveDashboardPage() {
                       />
                     </div>
                     <div className="demo-area-top">
-                      <span>{item.client?.publicId ?? '—'}</span>
+                      <span>{item.client?.paymentCode ?? '—'}</span>
                       <span>{t('dash.dueOn').replace('{date}', formatDate(item.dueDate))}</span>
                     </div>
                   </div>

@@ -60,13 +60,8 @@ export function ClientProfileModal({
             <div>
               <h3>{client.name}</h3>
               <p>
-                Client ID: <span data-no-translate>{client.publicId}</span>
-                {client.paymentCode ? (
-                  <>
-                    {' · Ref '}
-                    <span data-no-translate>{client.paymentCode}</span>
-                  </>
-                ) : null}
+                Reference:{' '}
+                <span data-no-translate>{client.paymentCode ?? '—'}</span>
               </p>
             </div>
             <span className={`demo-badge ${statusTone(effectiveStatus)}`}>

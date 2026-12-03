@@ -278,7 +278,7 @@ export default function LivePaymentsPage() {
             <div className="demo-search-input">
               <Icon name="search" size={15} />
               <input
-                placeholder="Trx ID, Client ID বা মোবাইল…"
+                placeholder="Trx ID, Reference বা মোবাইল…"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
               />
@@ -348,7 +348,9 @@ export default function LivePaymentsPage() {
                           {payment.client?.name ?? '—'}
                         </span>
                         <span className="demo-cell-sub">
-                          {payment.client?.publicId ?? payment.referenceCode ?? '—'}
+                          {payment.client?.paymentCode ??
+                            payment.referenceCode ??
+                            '—'}
                         </span>
                       </td>
                       <td className="mono">{payment.trxId ?? '—'}</td>
@@ -538,8 +540,8 @@ export default function LivePaymentsPage() {
                     <td>{detail.client?.name ?? '—'}</td>
                   </tr>
                   <tr>
-                    <td className="demo-cell-sub">Client ID</td>
-                    <td className="mono">{detail.client?.publicId ?? '—'}</td>
+                    <td className="demo-cell-sub">Reference</td>
+                    <td className="mono">{detail.client?.paymentCode ?? '—'}</td>
                   </tr>
                   <tr>
                     <td className="demo-cell-sub">Method</td>

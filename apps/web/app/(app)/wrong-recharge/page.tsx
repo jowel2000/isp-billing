@@ -246,7 +246,7 @@ export default function WrongRechargePage() {
           </div>
           <p className="demo-stat-label">Search & Recharge</p>
           <p className="demo-stat-value">৪-ডিজিট</p>
-          <p className="demo-stat-hint">User ID / মোবাইল / নাম</p>
+          <p className="demo-stat-hint">Reference / মোবাইল / নাম</p>
         </article>
         <article className="demo-stat-card">
           <div className="demo-stat-top">
@@ -264,7 +264,7 @@ export default function WrongRechargePage() {
         <div className="demo-card-head">
           <div>
             <h3>ক্লায়েন্ট সার্চ করে Recharge</h3>
-            <p>নাম, মোবাইল বা ৪-ডিজিট User ID দিয়ে খুঁজুন</p>
+            <p>নাম, মোবাইল বা ৪-ডিজিট Reference দিয়ে খুঁজুন</p>
           </div>
         </div>
 
@@ -303,7 +303,7 @@ export default function WrongRechargePage() {
                   <thead>
                     <tr>
                       <th>Client</th>
-                      <th>User ID</th>
+                      <th>Reference</th>
                       <th>Area</th>
                       <th>Package</th>
                       <th>Due</th>
@@ -387,7 +387,7 @@ export default function WrongRechargePage() {
                         {payment.client?.name ?? 'Unknown'}
                       </span>
                       <span className="demo-cell-sub">
-                        {payment.client?.publicId ?? '—'}
+                        {payment.client?.paymentCode ?? '—'}
                       </span>
                     </td>
                     <td className="amount">{formatPaisa(payment.amount)}</td>
@@ -596,7 +596,7 @@ export default function WrongRechargePage() {
                   <thead>
                     <tr>
                       <th>Client</th>
-                      <th>User ID</th>
+                      <th>Reference</th>
                       <th>Mobile</th>
                       <th>Area</th>
                       <th>Due</th>

@@ -1565,18 +1565,48 @@ export class UpstreamSyncService implements OnModuleInit {
             const upstreamId = str(item.id ?? item.uid ?? item.client_id);
             // Panel UUID is required by the recharge API (POST /clients/recharge/{uuid}).
             const upstreamUuid = str(item.uuid) || null;
-            const name =
-              str(item.contact_name ?? item.PPPOE_username ?? item.name ?? item.username) ||
-              'Unknown';
+            const displayName = str(
+              item.contact_name ??
+                item.customer_name ??
+                item.client_name ??
+                item.full_name ??
+                item.PPPOE_username ??
+                item.pppoe_username ??
+                item.name ??
+                item.username,
+            );
             const mobile = str(
-              item.client_mobile ?? item.mobile ?? item.phone ?? item.phone_number,
+              item.client_mobile ??
+                item.customer_mobile ??
+                item.mobile ??
+                item.phone ??
+                item.phone_number ??
+                item.contact_number,
             );
             const pppoe = str(
-              item.PPPOE_username ?? item.pppoe_username ?? item.username ?? item.pppoe,
+              item.PPPOE_username ??
+                item.pppoe_username ??
+                item.username ??
+                item.pppoe ??
+                item.pppoe_user,
             );
             const ipAddress = str(item.ip ?? item.ip_address ?? item.client_ip);
             const areaName = str(item.area_name ?? item.area);
             const packageName = str(item.package_name ?? item.package ?? item.plan);
+
+            // Some upstream area responses contain summary rows instead of
+            // client rows. They have no client id, name, mobile or PPPoE user;
+            // importing them creates unusable "Unknown" clients.
+            if (
+              (!upstreamId && !upstreamUuid) ||
+              (!displayName && !mobile && !pppoe)
+            ) {
+              report.errors.push(
+                `clients: skipped a malformed row in area ${areaRow.name}`,
+              );
+              continue;
+            }
+            const name = displayName || pppoe || mobile;
 
             const rawStatus = Number(item.client_status ?? 0);
             const mappedStatus =
@@ -1697,7 +1727,7 @@ export class UpstreamSyncService implements OnModuleInit {
                   upstreamId: upstreamId || null,
                   upstreamUuid,
                   name,
-                  mobile: mobile || '01---------',
+                  mobile: mobile || '',
                   areaId: area?.id ?? areaRow.id,
                   pppoeUsername: pppoe || null,
                   ipAddress: ipAddress || null,

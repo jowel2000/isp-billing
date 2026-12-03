@@ -529,7 +529,7 @@ export default function LiveClientsPage() {
             <div className="demo-search-input">
               <Icon name="search" size={15} />
               <input
-                placeholder="নাম, Client ID, Username বা মোবাইল…"
+                placeholder="নাম, Reference, Username বা মোবাইল…"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
               />
@@ -611,7 +611,7 @@ export default function LiveClientsPage() {
                 <thead>
                   <tr>
                     <th>Client</th>
-                    <th>Client ID</th>
+                    <th>Reference</th>
                     <th>Area</th>
                     <th>Package</th>
                     <th>Status</th>
@@ -648,17 +648,12 @@ export default function LiveClientsPage() {
                                   History
                                 </button>
                               </div>
-                              <span className="demo-cell-sub">
-                                {client.mobile}
-                                {client.paymentCode
-                                  ? ` · Ref ${client.paymentCode}`
-                                  : ''}
-                              </span>
+                              <span className="demo-cell-sub">{client.mobile}</span>
                             </div>
                           </div>
                         </td>
                         <td className="mono" data-no-translate>
-                          {client.publicId}
+                          {client.paymentCode ?? '—'}
                         </td>
                         <td>{client.area?.name ?? '—'}</td>
                         <td>{subscription?.package?.name ?? '—'}</td>
@@ -874,7 +869,7 @@ export default function LiveClientsPage() {
                   {reveal.field === 'pppoe' ? 'PPPoE পাসওয়ার্ড' : 'NID নম্বর'}
                 </h3>
                 <p>
-                  {reveal.client.name} · {reveal.client.publicId}
+                  {reveal.client.name} · Ref {reveal.client.paymentCode ?? '—'}
                 </p>
               </div>
               <button

@@ -81,6 +81,7 @@ export class ReportsService {
             id: true,
             name: true,
             publicId: true,
+            paymentCode: true,
             mobile: true,
             area: { select: { name: true } },
           },
