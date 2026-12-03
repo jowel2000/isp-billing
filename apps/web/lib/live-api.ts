@@ -451,8 +451,40 @@ export function getPayments(params: {
   return liveFetch<PaymentList>(`/payments?${query.toString()}`);
 }
 
+export interface VerifyPaymentResult {
+  payment: ApiPayment;
+  invoice?: ApiInvoice | null;
+  rechargeJob?: {
+    id: string;
+    status: string;
+    durationDays: number | null;
+    lastError: string | null;
+  } | null;
+  idempotent?: boolean;
+}
+
+export interface ResumePendingRechargesResult {
+  queued: number;
+  pending: number;
+  skipped: number;
+  backfilled: number;
+}
+
 export function verifyPayment(id: string) {
-  return liveFetch(`/payments/${id}/verify`, { method: 'POST', body: '{}' });
+  return liveFetch<VerifyPaymentResult>(`/payments/${id}/verify`, {
+    method: 'POST',
+    body: '{}',
+  });
+}
+
+export function resumePendingRecharges(clientId?: string) {
+  return liveFetch<ResumePendingRechargesResult>(
+    '/payments/resume-pending-recharges',
+    {
+      method: 'POST',
+      body: JSON.stringify(clientId ? { clientId } : {}),
+    },
+  );
 }
 
 export function rejectPayment(id: string, reason: string) {
@@ -655,6 +687,12 @@ export interface SmsInboundRecord {
     status: string;
     amount: number;
     invoice?: { id: string; number: string } | null;
+    rechargeJobs?: Array<{
+      id: string;
+      status: string;
+      durationDays: number | null;
+      lastError: string | null;
+    }>;
   } | null;
 }
 

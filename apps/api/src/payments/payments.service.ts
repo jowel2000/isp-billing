@@ -19,6 +19,14 @@ import {
   PortalPaymentDto,
 } from './dto/payment.dto';
 
+/**
+ * Marker stored on a RechargeJob when the payment is verified but the client
+ * has no monthly bill/package price yet. The job stays in `needs_manual` and
+ * is picked up automatically once billing is configured.
+ */
+const MONTHLY_BILL_NOT_SET =
+  'MONTHLY_BILL_NOT_SET: Monthly bill set করা নেই — bill set করার পর Refresh করুন';
+
 @Injectable()
 export class PaymentsService {
   private readonly logger = new Logger(PaymentsService.name);
@@ -229,43 +237,46 @@ export class PaymentsService {
 
     let rechargeJob: any = null;
     const autoRecharge = await this.isAutoRechargeEnabled(actor.tenantId);
-    if (days) {
-      // Explicit SMS reference / manual match queues the job itself; the
-      // SMS-specific kill switch is checked by the webhook before setting
-      // forceQueue. Other payments still follow the global + client flags.
-      const shouldAuto =
-        Boolean(options.forceQueue) ||
-        (autoRecharge && Boolean(payment.client.billingProfile?.autoRecharge));
-      rechargeJob = await this.prisma.rechargeJob.upsert({
-        where: { idempotencyKey: `recharge:${payment.id}` },
-        update: {},
-        create: {
-          tenantId: actor.tenantId,
-          clientId: payment.clientId,
-          invoiceId: payment.invoiceId,
-          paymentId: payment.id,
-          packageId: packageInfo?.id,
-          amount: payment.amount,
-          durationDays: days,
-          upstreamCostPaisa: upstreamCost,
-          status: shouldAuto ? 'queued' : 'needs_manual',
-          idempotencyKey: `recharge:${payment.id}`,
-        },
-      });
+    // Explicit SMS reference / manual match queues the job itself; the
+    // SMS-specific kill switch is checked by the webhook before setting
+    // forceQueue. Other payments still follow the global + client flags.
+    const shouldAuto =
+      Boolean(options.forceQueue) ||
+      (autoRecharge && Boolean(payment.client.billingProfile?.autoRecharge));
 
-      // A reference-matched or manually matched SMS is an explicit intent to
-      // recharge. Promote a previously parked job once the global auto-recharge
-      // switch is on.
-      if (
-        rechargeJob &&
-        options.forceQueue &&
-        rechargeJob.status === 'needs_manual'
-      ) {
-        rechargeJob = await this.prisma.rechargeJob.update({
-          where: { id: rechargeJob.id },
-          data: { status: 'queued' },
-        });
-      }
+    // Always keep a job row. When the monthly bill is missing, the row is the
+    // visible note in Recharge History (Manual tab) and is resumed later.
+    rechargeJob = await this.prisma.rechargeJob.upsert({
+      where: { idempotencyKey: `recharge:${payment.id}` },
+      update: {},
+      create: {
+        tenantId: actor.tenantId,
+        clientId: payment.clientId,
+        invoiceId: payment.invoiceId,
+        paymentId: payment.id,
+        packageId: packageInfo?.id,
+        amount: payment.amount,
+        durationDays: days,
+        upstreamCostPaisa: upstreamCost,
+        status: days ? (shouldAuto ? 'queued' : 'needs_manual') : 'needs_manual',
+        lastError: days ? null : MONTHLY_BILL_NOT_SET,
+        idempotencyKey: `recharge:${payment.id}`,
+      },
+    });
+
+    // A reference-matched or manually matched SMS is an explicit intent to
+    // recharge. Promote a previously parked job once the global auto-recharge
+    // switch is on.
+    if (
+      days &&
+      rechargeJob &&
+      options.forceQueue &&
+      rechargeJob.status === 'needs_manual'
+    ) {
+      rechargeJob = await this.prisma.rechargeJob.update({
+        where: { id: rechargeJob.id },
+        data: { status: 'queued', lastError: null },
+      });
     }
 
     // SMS/bKash payments usually have no monthly invoice. Create a paid
@@ -299,11 +310,184 @@ export class PaymentsService {
 
     await this.audit(actor, 'payment.verify', id, {
       amount: Number(payment.amount),
-      rechargeQueued: Boolean(rechargeJob),
+      rechargeQueued: rechargeJob?.status === 'queued',
       rechargeDays: days,
+      rechargePendingBilling: rechargeJob?.status === 'needs_manual' && !days,
     });
 
     return { payment: updated, invoice, rechargeJob };
+  }
+
+  /**
+   * Re-checks verified payments and pending recharge jobs after billing is
+   * configured. Safe to call repeatedly: the per-payment idempotency key
+   * prevents duplicate jobs, and already queued jobs are left untouched.
+   */
+  async resumePendingRecharges(actor: AuthUser, clientId?: string) {
+    const tenantId = actor.tenantId;
+    const scope = clientId ? { clientId } : {};
+    const result = { queued: 0, pending: 0, skipped: 0, backfilled: 0 };
+    const recent = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+
+    // Existing notes created when a payment was verified without billing.
+    const pendingJobs = await this.prisma.rechargeJob.findMany({
+      where: {
+        tenantId,
+        ...scope,
+        status: 'needs_manual',
+        durationDays: null,
+        lastError: { startsWith: 'MONTHLY_BILL_NOT_SET' },
+      },
+      orderBy: { createdAt: 'asc' },
+      take: 100,
+      include: {
+        payment: true,
+        client: {
+          include: {
+            billingProfile: true,
+            subscriptions: {
+              where: { status: 'active' },
+              orderBy: { createdAt: 'desc' },
+              take: 1,
+              include: { package: true },
+            },
+          },
+        },
+      },
+    });
+
+    for (const job of pendingJobs) {
+      if (!job.payment || job.payment.status !== 'verified') {
+        result.skipped += 1;
+        continue;
+      }
+      const plan = this.rechargePlan(job.client, job.amount);
+      if (!plan.days) {
+        result.pending += 1;
+        continue;
+      }
+      const updated = await this.prisma.rechargeJob.update({
+        where: { id: job.id },
+        data: {
+          durationDays: plan.days,
+          upstreamCostPaisa: plan.upstreamCost,
+          packageId: plan.packageInfo?.id ?? job.packageId,
+          status: 'queued',
+          lastError: null,
+        },
+      });
+      result.queued += 1;
+      await this.createReceiptForResumedJob(actor, job.payment, updated, plan);
+    }
+
+    // Older verified payments that never got a job row (for example, before
+    // this feature existed). Limit the window so ancient payments are not
+    // recharged unexpectedly.
+    const payments = await this.prisma.payment.findMany({
+      where: {
+        tenantId,
+        status: 'verified',
+        createdAt: { gte: recent },
+        ...scope,
+        rechargeJobs: { none: {} },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+      include: {
+        client: {
+          include: {
+            billingProfile: true,
+            subscriptions: {
+              where: { status: 'active' },
+              orderBy: { createdAt: 'desc' },
+              take: 1,
+              include: { package: true },
+            },
+          },
+        },
+      },
+    });
+
+    for (const payment of payments) {
+      const plan = this.rechargePlan(payment.client, payment.amount);
+      const job = await this.prisma.rechargeJob.upsert({
+        where: { idempotencyKey: `recharge:${payment.id}` },
+        update: {},
+        create: {
+          tenantId,
+          clientId: payment.clientId,
+          invoiceId: payment.invoiceId,
+          paymentId: payment.id,
+          packageId: plan.packageInfo?.id,
+          amount: payment.amount,
+          durationDays: plan.days,
+          upstreamCostPaisa: plan.upstreamCost,
+          status: plan.days ? 'queued' : 'needs_manual',
+          lastError: plan.days ? null : MONTHLY_BILL_NOT_SET,
+          idempotencyKey: `recharge:${payment.id}`,
+        },
+      });
+      result.backfilled += 1;
+      if (plan.days) {
+        result.queued += 1;
+        await this.createReceiptForResumedJob(actor, payment, job, plan);
+      } else {
+        result.pending += 1;
+      }
+    }
+
+    if (result.queued > 0 || result.backfilled > 0) {
+      await this.audit(actor, 'payment.recharge_resume', clientId ?? 'all', result);
+    }
+
+    return result;
+  }
+
+  private rechargePlan(client: any, amountPaisa: bigint | number) {
+    const packageInfo = client?.subscriptions?.[0]?.package ?? null;
+    const monthlyBill = Number(
+      client?.billingProfile?.monthlyAmountOverride ??
+        packageInfo?.localPrice ??
+        0,
+    );
+    const dailyRate = monthlyBill > 0 ? Math.ceil(monthlyBill / 30) : 0;
+    const days = dailyRate > 0 ? Math.ceil(Number(amountPaisa) / dailyRate) : null;
+    const upstreamCost =
+      packageInfo && days
+        ? Math.ceil((Number(packageInfo.upstreamPrice) / 30) * days)
+        : 0;
+    return { packageInfo, monthlyBill, dailyRate, days, upstreamCost };
+  }
+
+  private async createReceiptForResumedJob(
+    actor: AuthUser,
+    payment: any,
+    job: any,
+    plan: { packageInfo: any; days: number | null },
+  ) {
+    if (payment.channel !== 'sms') return;
+    if (payment.invoiceId || job.invoiceId || !plan.days) return;
+    try {
+      await this.invoicesService.createRechargeReceipt({
+        actor,
+        clientId: payment.clientId,
+        amountPaisa: Number(payment.amount),
+        durationDays: plan.days,
+        packageName: plan.packageInfo?.name ?? null,
+        provider: payment.provider || payment.method,
+        trxId: payment.trxId,
+        referenceCode: payment.referenceCode,
+        paidAt: payment.paidAt ?? payment.createdAt,
+        paymentId: payment.id,
+        rechargeJobId: job.id,
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Could not create recharge receipt for payment ${payment.id}: ${
+          (error as Error).message
+        }`,
+      );
+    }
   }
 
   async reject(actor: AuthUser, id: string, reason: string) {

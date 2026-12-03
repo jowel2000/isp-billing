@@ -151,8 +151,25 @@ export default function LivePaymentsPage() {
   async function onVerify(payment: ApiPayment) {
     setVerifyingId(payment.id);
     try {
-      await verifyPayment(payment.id);
-      setToast({ message: 'পেমেন্ট verified — invoice ও ledger আপডেট হয়েছে।' });
+      const result = await verifyPayment(payment.id);
+      const job = result?.rechargeJob;
+      if (job?.status === 'queued') {
+        setToast({
+          message: 'পেমেন্ট verified — recharge queue হয়েছে।',
+        });
+      } else if (
+        job?.status === 'needs_manual' &&
+        job.lastError?.startsWith('MONTHLY_BILL_NOT_SET')
+      ) {
+        setToast({
+          message:
+            'পেমেন্ট verified — তবে মাসিক বিল সেট নেই। Recharge History-এ note রাখা হয়েছে; bill set করে Refresh করুন।',
+        });
+      } else {
+        setToast({
+          message: 'পেমেন্ট verified — invoice ও ledger আপডেট হয়েছে।',
+        });
+      }
       setDetail(null);
       setReloadKey((key) => key + 1);
     } catch (err) {

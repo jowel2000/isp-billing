@@ -1009,6 +1009,16 @@ export class WebhooksService {
               status: true,
               amount: true,
               invoice: { select: { id: true, number: true } },
+              rechargeJobs: {
+                orderBy: { createdAt: 'desc' },
+                take: 1,
+                select: {
+                  id: true,
+                  status: true,
+                  durationDays: true,
+                  lastError: true,
+                },
+              },
             },
           },
         },

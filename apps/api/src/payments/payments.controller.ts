@@ -63,6 +63,19 @@ export class PaymentsController {
     });
   }
 
+  /**
+   * Re-check verified payments / pending jobs after a monthly bill is set.
+   * Called by the Recharge History Refresh button and after client edits.
+   */
+  @Post('resume-pending-recharges')
+  @RequirePermissions('clients.recharge')
+  resumePendingRecharges(
+    @CurrentUser() user: AuthUser,
+    @Body() body: { clientId?: string },
+  ) {
+    return this.paymentsService.resumePendingRecharges(user, body?.clientId);
+  }
+
   @Post(':id/verify')
   @RequirePermissions('payments.verify')
   verify(@CurrentUser() user: AuthUser, @Param('id') id: string) {

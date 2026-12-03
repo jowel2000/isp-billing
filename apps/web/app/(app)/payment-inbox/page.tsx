@@ -243,6 +243,15 @@ export default function PaymentInboxPage() {
                         {row.error ? (
                           <span className="demo-cell-sub">{row.error}</span>
                         ) : null}
+                        {row.payment?.rechargeJobs?.[0]?.status ===
+                          'needs_manual' &&
+                        row.payment.rechargeJobs[0].lastError ? (
+                          <span className="demo-cell-sub">
+                            {row.payment.rechargeJobs[0].lastError}
+                          </span>
+                        ) : row.payment?.rechargeJobs?.[0]?.status === 'queued' ? (
+                          <span className="demo-cell-sub">Recharge queued</span>
+                        ) : null}
                       </td>
                       <td>
                         <div className="live-actions">

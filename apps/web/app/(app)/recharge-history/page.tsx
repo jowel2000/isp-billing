@@ -13,6 +13,7 @@ import {
   formatPaisa,
   getLedgerHistory,
   getRechargeHistory,
+  resumePendingRecharges,
   retryRechargeJob,
   statusTone,
 } from '@/lib/live-api';
@@ -147,6 +148,34 @@ export default function RechargeHistoryPage() {
     load();
   }, [load]);
 
+  async function refreshHistory() {
+    if (!canRetry) {
+      await load();
+      return;
+    }
+    setLoading(true);
+    try {
+      const result = await resumePendingRecharges(clientId || undefined);
+      if (result.queued > 0) {
+        setToast({
+          message: `${result.queued} recharge queue হয়েছে — worker শীঘ্রই চেষ্টা করবে।`,
+        });
+      } else if (result.pending > 0) {
+        setToast({
+          message: `${result.pending} payment-এর মাসিক বিল সেট নেই — bill set করে আবার Refresh করুন।`,
+        });
+      }
+    } catch (err) {
+      setToast({
+        message:
+          err instanceof Error ? err.message : 'Pending recharge check করা যায়নি',
+        error: true,
+      });
+    } finally {
+      await load();
+    }
+  }
+
   if (!user || (!canRecharge && !canLedger)) {
     return (
       <div className="demo-note">
@@ -201,7 +230,7 @@ export default function RechargeHistoryPage() {
           </p>
         </div>
         <div className="demo-actions">
-          <button className="demo-btn ghost" type="button" onClick={load}>
+          <button className="demo-btn ghost" type="button" onClick={refreshHistory}>
             <Icon name="trend-up" size={15} />
             রিফ্রেশ
           </button>
@@ -413,7 +442,9 @@ export default function RechargeHistoryPage() {
                         <span className={`demo-badge ${statusTone(row.status)}`}>
                           {displayStatus(row.status)}
                         </span>
-                        {row.status === 'failed' && row.lastError ? (
+                        {(row.status === 'failed' ||
+                          row.status === 'needs_manual') &&
+                        row.lastError ? (
                           <span
                             className="demo-cell-sub recharge-error-text"
                             title={row.lastError}

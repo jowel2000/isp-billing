@@ -3,12 +3,14 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '@isp/db';
 import { decryptString, encryptString } from '../common/crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AuthUser } from '../auth/types/auth-user';
+import { PaymentsService } from '../payments/payments.service';
 import { ClientAccountService } from './client-account.service';
 import { CreateClientDto } from './dto/create-client.dto';
 import { ListClientsDto } from './dto/list-clients.dto';
@@ -23,9 +25,12 @@ const ACTIVE_SUBSCRIPTION = {
 
 @Injectable()
 export class ClientsService {
+  private readonly logger = new Logger(ClientsService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly clientAccounts: ClientAccountService,
+    private readonly payments: PaymentsService,
   ) {}
 
   async list(actor: AuthUser, query: ListClientsDto) {
@@ -344,6 +349,27 @@ export class ClientsService {
     await this.audit(actor, 'client.update', id, {
       fields: Object.keys(dto),
     });
+
+    // If the monthly bill was just configured, immediately release any
+    // verified payments that were waiting with a "monthly bill not set" note.
+    // Queuing a recharge is a billing action, so only do it for actors who
+    // are allowed to recharge; others can use Recharge History Refresh later.
+    if (actor.permissions.includes('clients.recharge')) {
+      try {
+        const resumed = await this.payments.resumePendingRecharges(actor, id);
+        if (resumed.queued > 0) {
+          this.logger.log(
+            `Queued ${resumed.queued} pending recharge(s) for client ${id}`,
+          );
+        }
+      } catch (error) {
+        this.logger.warn(
+          `Could not resume pending recharges for client ${id}: ${
+            (error as Error).message
+          }`,
+        );
+      }
+    }
 
     return this.get(actor, id);
   }
