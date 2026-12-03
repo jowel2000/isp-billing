@@ -388,6 +388,21 @@ export default function LivePaymentsPage() {
                               <Icon name="x" size={12} />
                             </button>
                           ) : null}
+                          {payment.status === 'verified' && payment.invoice ? (
+                            <button
+                              className="demo-btn sm"
+                              type="button"
+                              onClick={() =>
+                                window.open(
+                                  `/invoice-print/${payment.invoice?.id}?auto=1`,
+                                  '_blank',
+                                  'noopener,noreferrer',
+                                )
+                              }
+                            >
+                              Print
+                            </button>
+                          ) : null}
                           {payment.status === 'verified' && canRefund ? (
                             <button
                               className="demo-btn sm"
@@ -574,6 +589,21 @@ export default function LivePaymentsPage() {
                 >
                   <Icon name="check" size={14} />
                   {verifyingId === detail.id ? 'Verifying…' : 'Verify করুন'}
+                </button>
+              ) : null}
+              {detail.invoice ? (
+                <button
+                  className="demo-btn primary"
+                  type="button"
+                  onClick={() =>
+                    window.open(
+                      `/invoice-print/${detail.invoice?.id}?auto=1`,
+                      '_blank',
+                      'noopener,noreferrer',
+                    )
+                  }
+                >
+                  Print / PDF
                 </button>
               ) : null}
               <button className="demo-btn" type="button" onClick={() => setDetail(null)}>

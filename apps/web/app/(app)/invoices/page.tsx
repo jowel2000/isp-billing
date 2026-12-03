@@ -353,14 +353,29 @@ export default function LiveInvoicesPage() {
                         </span>
                       </td>
                       <td>
-                        <button
-                          className="demo-btn sm"
-                          type="button"
-                          onClick={() => openDetail(invoice.id)}
-                        >
-                          <Icon name="eye" size={13} />
-                          View
-                        </button>
+                        <div className="live-actions">
+                          <button
+                            className="demo-btn sm"
+                            type="button"
+                            onClick={() => openDetail(invoice.id)}
+                          >
+                            <Icon name="eye" size={13} />
+                            View
+                          </button>
+                          <button
+                            className="demo-btn sm"
+                            type="button"
+                            onClick={() =>
+                              window.open(
+                                `/invoice-print/${invoice.id}?auto=1`,
+                                '_blank',
+                                'noopener,noreferrer',
+                              )
+                            }
+                          >
+                            Print
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -503,6 +518,19 @@ export default function LiveInvoicesPage() {
             </section>
 
             <div className="live-form-actions">
+              <button
+                className="demo-btn primary"
+                type="button"
+                onClick={() =>
+                  window.open(
+                    `/invoice-print/${detail.id}?auto=1`,
+                    '_blank',
+                    'noopener,noreferrer',
+                  )
+                }
+              >
+                Print / PDF
+              </button>
               {canSend ? (
                 <button className="demo-btn" type="button" onClick={onSend}>
                   <Icon name="sms" size={14} />

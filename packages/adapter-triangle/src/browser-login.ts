@@ -125,10 +125,16 @@ export async function browserLogin(options: BrowserLoginOptions): Promise<Browse
     const page: Page = await context.newPage();
     page.setDefaultTimeout(remaining(30_000));
 
-    // Reuse a fresh (<= 15 minute) session by injecting its localStorage
-    // tokens/cookies, then probe an authenticated page. If the probe redirects
-    // to /login, fall through to the normal OTP login flow.
+    // Reuse a stored session by injecting its localStorage tokens/cookies and
+    // probing an authenticated page. The caller refreshes an expired access
+    // token when possible, so this path normally avoids a new OTP.
     if (options.session?.accessToken) {
+      let reuse: {
+        accessToken: string;
+        refreshToken: string | null;
+        trustedBrowserTokens: string | null;
+      } | null = null;
+
       try {
         await progress('capturing_session', 'Checking stored upstream session...');
         await page.goto(`${base}/login/`, {
@@ -177,19 +183,36 @@ export async function browserLogin(options: BrowserLoginOptions): Promise<Browse
           loginFormCount === 0 &&
           reusedTokens.accessToken
         ) {
-          await progress('capturing_session', 'Reusing upstream session...');
-          if (afterLogin) await afterLogin(page);
-          return {
+          reuse = {
             accessToken: reusedTokens.accessToken,
             refreshToken: reusedTokens.refreshToken,
             trustedBrowserTokens: reusedTokens.trusted,
-            cookies: await readBrowserCookies(context),
-            reused: true,
-            currentUrl: page.url(),
           };
         }
       } catch {
         // Invalid/expired stored session — clear it and use OTP login below.
+      }
+
+      if (reuse) {
+        await progress('capturing_session', 'Reusing upstream session...');
+        // afterLogin performs the real work (recharge). Its business errors
+        // (for example insufficient upstream balance) must propagate: catching
+        // them here would clear a healthy session and trigger another login
+        // and OTP for the same operation.
+        if (afterLogin) await afterLogin(page);
+
+        // The panel may refresh or rotate tokens while the recharge runs.
+        // Capture the latest pair instead of the pre-recharge snapshot.
+        const latestTokens = await readBrowserTokens(page).catch(() => null);
+        return {
+          accessToken: latestTokens?.accessToken || reuse.accessToken,
+          refreshToken: latestTokens?.refreshToken ?? reuse.refreshToken,
+          trustedBrowserTokens:
+            latestTokens?.trusted ?? reuse.trustedBrowserTokens,
+          cookies: await readBrowserCookies(context),
+          reused: true,
+          currentUrl: page.url(),
+        };
       }
 
       await context.clearCookies().catch(() => undefined);
@@ -322,10 +345,12 @@ export async function browserLogin(options: BrowserLoginOptions): Promise<Browse
       await afterLogin(page);
     }
 
+    // The panel may refresh or rotate tokens while the recharge runs.
+    const latestTokens = await readBrowserTokens(page).catch(() => null);
     return {
-      accessToken: tokens.accessToken,
-      refreshToken: tokens.refreshToken,
-      trustedBrowserTokens: tokens.trusted,
+      accessToken: latestTokens?.accessToken || tokens.accessToken,
+      refreshToken: latestTokens?.refreshToken ?? tokens.refreshToken,
+      trustedBrowserTokens: latestTokens?.trusted ?? tokens.trusted,
       cookies: await readBrowserCookies(context),
       reused: false,
       currentUrl: page.url(),

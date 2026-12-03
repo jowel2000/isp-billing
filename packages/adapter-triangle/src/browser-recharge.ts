@@ -519,8 +519,43 @@ async function performRecharge(
   );
   await page.waitForLoadState('networkidle', { timeout: 20_000 }).catch(() => undefined);
 
-  // ---- Verify deduction amount & balance ---------------------------------
+  // The deduction recalculates asynchronously after the range is applied. Wait
+  // until either a positive amount or the balance notice is visible, so a slow
+  // panel response is not mistaken for a UI change.
+  await page
+    .waitForFunction(
+      () => {
+        const doc = (globalThis as unknown as {
+          document: { body: { innerText: string } };
+        }).document;
+        const text = doc.body.innerText;
+        if (/no\s+sufficient\s+balance/i.test(text)) return true;
+        const match = text.match(
+          /DEDUCTABLE\s+AMOUNT\s*[\n:]*\s*([0-9.,]+)\s*BDT/i,
+        );
+        return Boolean(
+          match && Number(String(match[1]).replace(/,/g, '')) > 0,
+        );
+      },
+      undefined,
+      { timeout: 10_000 },
+    )
+    .catch(() => undefined);
+
+  // An empty upstream wallet stops the panel from calculating a deduction: it
+  // renders a "no sufficient balance" notice and leaves DEDUCTABLE AMOUNT at
+  // 0.00. That is a balance problem, not a UI change, so never send it to the
+  // LLM fallback (which correctly refuses to invent a value).
   const appliedText = await page.locator('body').innerText();
+  if (/no\s+sufficient\s+balance/i.test(appliedText)) {
+    throw new Error(
+      `INSUFFICIENT_UPSTREAM_BALANCE: available ${
+        balance !== null ? `${balance} BDT` : 'unknown'
+      }`,
+    );
+  }
+
+  // ---- Verify deduction amount & balance ---------------------------------
   const deductionText = await readValueWithFallback(
     page,
     options,

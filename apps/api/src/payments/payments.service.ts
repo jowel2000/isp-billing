@@ -3,6 +3,7 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '@isp/db';
@@ -20,6 +21,8 @@ import {
 
 @Injectable()
 export class PaymentsService {
+  private readonly logger = new Logger(PaymentsService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly invoicesService: InvoicesService,
@@ -142,7 +145,7 @@ export class PaymentsService {
       });
       return {
         payment,
-        invoice: null,
+        invoice: payment.invoice,
         rechargeJob: existingJob,
         idempotent: true,
       };
@@ -170,6 +173,7 @@ export class PaymentsService {
     if (claimed.count === 0) {
       const current = await this.prisma.payment.findFirst({
         where: { id, tenantId: actor.tenantId },
+        include: { invoice: true },
       });
       if (!current) throw new NotFoundException('Payment not found');
       if (current.status === 'verified') {
@@ -178,7 +182,7 @@ export class PaymentsService {
         });
         return {
           payment: current,
-          invoice: null,
+          invoice: current.invoice,
           rechargeJob: existingJob,
           idempotent: true,
         };
@@ -261,6 +265,35 @@ export class PaymentsService {
           where: { id: rechargeJob.id },
           data: { status: 'queued' },
         });
+      }
+    }
+
+    // SMS/bKash payments usually have no monthly invoice. Create a paid
+    // receipt invoice so the operator can print it immediately after the
+    // recharge is queued. Failure here must not undo a verified payment.
+    if (!payment.invoiceId && rechargeJob && payment.channel === 'sms' && days) {
+      try {
+        invoice = await this.invoicesService.createRechargeReceipt({
+          actor,
+          clientId: payment.clientId,
+          amountPaisa: Number(payment.amount),
+          durationDays: days,
+          packageName: packageInfo?.name ?? null,
+          provider: payment.provider || payment.method,
+          trxId: payment.trxId,
+          referenceCode: payment.referenceCode,
+          paidAt: payment.paidAt ?? payment.createdAt,
+          paymentId: payment.id,
+          rechargeJobId: rechargeJob.id,
+        });
+        updated.invoiceId = invoice.id;
+        rechargeJob = { ...rechargeJob, invoiceId: invoice.id };
+      } catch (error) {
+        this.logger.warn(
+          `Could not create recharge receipt for payment ${payment.id}: ${
+            (error as Error).message
+          }`,
+        );
       }
     }
 

@@ -148,7 +148,9 @@ export default function MobileBankingPage() {
       <div className="demo-note">
         <strong>নিয়ম:</strong> Merchant = API/অটো পেমেন্ট ও ম্যানুয়াল Payment। Personal
         = শুধু ম্যানুয়াল Send Money। Client portal-এ শুধু active ও নম্বর দেওয়া
-        অ্যাকাউন্ট দেখাবে।
+        অ্যাকাউন্ট দেখাবে। <strong>Auto recharge:</strong> Client-কে Send Money-এর
+        Reference ঘরে তার ৪-ডিজিট User ID দিতে বলুন; SMS-এ reference মিললেই payment
+        auto-verify হয়ে recharge হবে।
       </div>
 
       {loading ? (

@@ -14,6 +14,11 @@ export interface ParsedSms {
   blocked?: string;
   /** bKash/Nagad/Rocket flow inferred from the SMS text. */
   mfsChannel?: 'send_money' | 'cash_in' | 'cash_out' | 'merchant' | null;
+  /**
+   * Money direction from the message text. Only incoming payments may ever
+   * auto-verify/recharge; outgoing SMS from the same phone must be ignored.
+   */
+  direction?: 'in' | 'out' | null;
 }
 
 interface OtpExtraction {
@@ -215,15 +220,17 @@ export class SmsParserService {
       /(?:Trx\.?\s*(?:ID)?|Transaction\s*(?:ID|No\.?|Number)?|Txn\.?\s*(?:ID)?|TXN|ট্রানজেকশন(?:\s*আইডি)?)\s*[:#]?\s*([A-Za-z0-9_-]{6,32})/i,
     ]);
     const referenceCode = firstMatch(body, [
-      /\b(?:Ref(?:erence)?|Rf)\.?\s*(?:No\.?|Number|Code|নং)?\s*[:#-]?\s*([A-Za-z0-9]{3,16})/i,
-      /\b(?:রেফারেন্স)\b\s*(?:নং|নম্বর)?\s*[:#-]?\s*([A-Za-z0-9]{3,16})/i,
+      /\b(?:Ref(?:erence)?|Rf)\.?\s*(?:ID|No\.?|Number|Code|নং|নম্বর)?\s*[:#-]?\s*([A-Za-z0-9]{3,16})\b/i,
+      /\b(?:রেফারেন্স)\b\s*(?:আইডি|নং|নম্বর|কোড)?\s*[:#-]?\s*([A-Za-z0-9]{3,16})\b/i,
     ]);
     const senderMobile = this.extractMobile(body);
     const mfsChannel = this.detectChannel(body);
+    const direction = this.detectDirection(body);
 
-    // A real payment message wins over the generic "any 6-digit code while an
-    // OTP window is active" rule.
-    if (amount && trxId) {
+    // A real incoming payment wins over the generic "any 6-digit code while
+    // an OTP window is active" rule. Outgoing transfers and promotional
+    // messages must never create a payment/recharge.
+    if (amount && trxId && (direction === 'in' || (direction === null && provider))) {
       const taka = Number(amount.replace(/,/g, ''));
       return {
         kind: 'payment',
@@ -233,6 +240,7 @@ export class SmsParserService {
         referenceCode,
         senderMobile,
         mfsChannel,
+        direction,
         otpCode: null,
       };
     }
@@ -265,11 +273,10 @@ export class SmsParserService {
       };
     }
 
-    // Preserve the existing payment-inbox behavior: an amount or a Trx ID is
-    // enough to classify it as a payment; handlePayment reports the missing
-    // field for manual review.
-    if (amount || trxId) {
-      const taka = amount ? Number(amount.replace(/,/g, '')) : 0;
+    // An incoming transaction without a readable Trx ID is kept as a payment
+    // so the inbox asks for manual review instead of silently dropping it.
+    if (amount && direction === 'in') {
+      const taka = Number(amount.replace(/,/g, ''));
       return {
         kind: 'payment',
         provider,
@@ -278,6 +285,7 @@ export class SmsParserService {
         referenceCode,
         senderMobile,
         mfsChannel,
+        direction,
         otpCode: null,
       };
     }
@@ -289,8 +297,32 @@ export class SmsParserService {
       trxId: null,
       referenceCode,
       senderMobile,
+      direction,
       otpCode: null,
     };
+  }
+
+  /**
+   * Classifies the money flow from the message body. The forwarded phone may
+   * receive both incoming and outgoing bKash/Nagad/Rocket SMS, so an outgoing
+   * transfer must never be treated as a customer payment.
+   */
+  private detectDirection(body: string): 'in' | 'out' | null {
+    if (
+      /(?:you\s+have\s+received|cash\s*in|payment\s+received|received\s+(?:tk|taka|bdt|৳)|(?:tk|taka|bdt|৳)\s*[\d.,]+\s*(?:has\s+been|is|was)?\s*(?:received|credited|deposited)|(?:credit(?:ed)?\s+(?:of|to)|deposit(?:ed)?)|আপনি.{0,30}(?:পেয়েছেন|জমা)|পেয়েছেন|ক্যাশ\s*ইন)/i.test(
+        body,
+      )
+    ) {
+      return 'in';
+    }
+    if (
+      /(?:you\s+have\s+sent|cash\s*out|send\s*money|sent\s+(?:tk|taka|bdt|৳)|(?:tk|taka|bdt|৳)\s*[\d.,]+\s*(?:has\s+been|is|was)?\s*(?:sent|paid|deducted|withdrawn|transferred)|payment\s+(?:of\s+)?(?:tk|taka|bdt|৳)?|paid\s+(?:tk|taka|bdt|৳)|withdraw|রিচার্জ\s*করেছেন|আপনি.{0,30}(?:পাঠিয়েছেন|পরিশোধ)|পাঠিয়েছেন|ক্যাশ\s*আউট)/i.test(
+        body,
+      )
+    ) {
+      return 'out';
+    }
+    return null;
   }
 
   private detectProvider(source: string): string | null {

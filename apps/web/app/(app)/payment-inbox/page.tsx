@@ -221,6 +221,7 @@ export default function PaymentInboxPage() {
                     <th>Reference</th>
                     <th>Sender</th>
                     <th>Status</th>
+                    <th>Action</th>
                     <th>SMS</th>
                   </tr>
                 </thead>
@@ -242,6 +243,27 @@ export default function PaymentInboxPage() {
                         {row.error ? (
                           <span className="demo-cell-sub">{row.error}</span>
                         ) : null}
+                      </td>
+                      <td>
+                        <div className="live-actions">
+                          {row.payment?.invoice ? (
+                            <button
+                              className="demo-btn sm"
+                              type="button"
+                              onClick={() =>
+                                window.open(
+                                  `/invoice-print/${row.payment?.invoice?.id}?auto=1`,
+                                  '_blank',
+                                  'noopener,noreferrer',
+                                )
+                              }
+                            >
+                              Print
+                            </button>
+                          ) : (
+                            <span className="live-table-muted">—</span>
+                          )}
+                        </div>
                       </td>
                       <td>
                         <button

@@ -108,7 +108,34 @@ Triangle specifics (confirmed with the ISP):
 - The Triangle login worker consumes the OTP once (single-use) and never
   re-logins unnecessarily (avoids panel lock).
 
-## 6. Security notes
+## 6. bKash / Nagad / Rocket auto recharge
+
+Only **incoming** MFS transaction SMS can trigger a recharge. Outgoing
+transfers, cash-outs and promotional SMS are ignored.
+
+For a payment to auto-verify and recharge:
+
+1. The customer must put their **4-digit User ID** in the MFS
+   `Reference` field while sending money.
+2. The SMS must contain that reference (for example `Ref: 1000`), the amount
+   and a `TrxID`.
+3. The reference must exactly match an active client's payment code.
+
+If the reference is missing or does not match, no recharge is performed. The
+SMS is stored in **Payment Inbox → Unmatched / Wrong Recharge** for manual
+review. This prevents a wrong client from being recharged.
+
+When a reference-matched payment is verified, the system:
+
+- creates the payment and ledger entry;
+- queues the upstream recharge job;
+- creates a paid recharge receipt/invoice.
+
+The receipt can be printed from **Payment Inbox**, **Recharge History**,
+**Payments** or **Invoices**. The print page opens the browser print dialog;
+`?auto=1` opens the dialog automatically.
+
+## 7. Security notes
 
 - Change `SMS_FORWARD_SECRET` before production.
 - Keep the endpoint HTTPS-only.

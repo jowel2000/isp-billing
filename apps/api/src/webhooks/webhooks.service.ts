@@ -243,7 +243,8 @@ export class WebhooksService {
 
         // AI-verified payment fields only fill gaps; the deterministic parser
         // remains the primary source and AI values must exist in the SMS.
-        if (ai.isPayment && !parsed.blocked) {
+        // Never let the AI turn an outgoing transfer into a customer payment.
+        if (ai.isPayment && !parsed.blocked && parsed.direction !== 'out') {
           parsed = {
             ...parsed,
             kind: 'payment',
@@ -939,9 +940,10 @@ export class WebhooksService {
   }
 
   private async resolveClient(tenantId: string, referenceCode: string | null) {
-    // Only the 4-digit reference can auto-match. Personal transfers without a
-    // reference are never guessed: they must be reviewed in Wrong Recharge.
-    if (!referenceCode) return null;
+    // Only an exact 4-digit reference can auto-match. Personal transfers
+    // without a reference, or SMS that contain an unrelated extra number, are
+    // never guessed: they must be reviewed in Wrong Recharge.
+    if (!referenceCode || !/^\d{4}$/.test(referenceCode)) return null;
 
     return this.prisma.client.findFirst({
       where: { tenantId, paymentCode: referenceCode, status: 'active' },
@@ -1001,7 +1003,14 @@ export class WebhooksService {
         skip: (page - 1) * limit,
         take: limit,
         include: {
-          payment: { select: { id: true, status: true, amount: true } },
+          payment: {
+            select: {
+              id: true,
+              status: true,
+              amount: true,
+              invoice: { select: { id: true, number: true } },
+            },
+          },
         },
       }),
       this.prisma.smsInbound.count({ where }),

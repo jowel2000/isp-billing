@@ -44,6 +44,25 @@ interface SyncReport {
 const PENDING_OTP_TTL_MS = 5 * 60 * 1000;
 const DEFAULT_LOGIN_COOLDOWN_MINUTES = 5;
 const DEFAULT_SESSION_TTL_MINUTES = 15;
+const DEFAULT_SESSION_MAX_AGE_MINUTES = 12 * 60;
+const MAX_SESSION_MAX_AGE_MINUTES = 7 * 24 * 60;
+
+interface SessionEnvelope {
+  cookies: Record<string, string>;
+  challengeToken: string | null;
+  browserToken: string | null;
+  accessToken: string | null;
+  refreshToken: string | null;
+}
+
+interface StoredSession {
+  id: string;
+  cookieEnc: string | null;
+  status: string;
+  expiresAt: Date | null;
+  lastVerifiedAt: Date | null;
+  createdAt: Date;
+}
 
 function asList(payload: unknown): Array<Record<string, unknown>> {
   if (Array.isArray(payload)) return payload as Array<Record<string, unknown>>;
@@ -121,6 +140,7 @@ export class UpstreamSyncService implements OnModuleInit {
   private scheduledTimer: NodeJS.Timeout | null = null;
   private readonly scheduledRunDates = new Map<string, string>();
   private readonly busy = new Set<string>();
+  private readonly sessionQueues = new Map<string, Promise<void>>();
 
   constructor(
     private readonly config: ConfigService,
@@ -249,6 +269,33 @@ export class UpstreamSyncService implements OnModuleInit {
     return new Date(from.getTime() + this.sessionTtlMs());
   }
 
+  /**
+   * Absolute reuse window measured from the original login. The panel issues a
+   * refresh token, so a session can stay usable after its access token expires
+   * without sending another OTP. 0 disables refresh-based reuse.
+   */
+  private sessionMaxAgeMs(): number {
+    const configured = this.config.get<string>(
+      'UPSTREAM_SESSION_MAX_AGE_MINUTES',
+    );
+    const raw =
+      configured === undefined || configured === '' ? NaN : Number(configured);
+    if (raw === 0) return 0;
+    const minutes =
+      Number.isFinite(raw) && raw >= 1
+        ? Math.min(raw, MAX_SESSION_MAX_AGE_MINUTES)
+        : DEFAULT_SESSION_MAX_AGE_MINUTES;
+    return minutes * 60 * 1000;
+  }
+
+  private sessionReuseExpiry(createdAt: Date, now = new Date()): Date {
+    const sliding = now.getTime() + this.sessionTtlMs();
+    const maxAge = this.sessionMaxAgeMs();
+    if (!maxAge) return new Date(sliding);
+    const absolute = createdAt.getTime() + maxAge;
+    return new Date(Math.max(now.getTime(), Math.min(sliding, absolute)));
+  }
+
   private sessionExpiryMs(session: {
     expiresAt: Date | null;
     lastVerifiedAt: Date | null;
@@ -293,23 +340,153 @@ export class UpstreamSyncService implements OnModuleInit {
     });
   }
 
+  /**
+   * Returns a stored session that may still work. Inside the fixed TTL any
+   * active session is a candidate; after that a refresh token allows reuse
+   * until the absolute max-age window ends.
+   */
+  private async findReusableSession(
+    tenantId: string,
+  ): Promise<{ session: StoredSession; envelope: SessionEnvelope } | null> {
+    const active = await this.latestActiveSession(tenantId);
+    if (!active?.cookieEnc) return null;
+
+    const envelope = this.parseSessionEnvelope(active.cookieEnc);
+    const withinTtl = this.isSessionFresh(active);
+    const maxAge = this.sessionMaxAgeMs();
+    const withinMaxAge =
+      maxAge > 0 && Date.now() < active.createdAt.getTime() + maxAge;
+    const hasAuth = Boolean(
+      envelope.accessToken ||
+        envelope.refreshToken ||
+        Object.keys(envelope.cookies).length,
+    );
+
+    if (!hasAuth || (!withinTtl && !(withinMaxAge && envelope.refreshToken))) {
+      await this.markSessionExpired(active.id);
+      return null;
+    }
+
+    return { session: active, envelope };
+  }
+
+  /**
+   * Restores a stored session into the HTTP client, verifies it with a
+   * read-only dashboard call, and persists any rotated tokens/cookies. The
+   * client automatically refreshes an expired access token when possible.
+   */
+  private async activateStoredSession(
+    tenantId: string,
+    candidate: { session: StoredSession; envelope: SessionEnvelope },
+    client: TriangleClient,
+  ): Promise<{
+    accessToken: string;
+    refreshToken: string | null;
+    trustedBrowserTokens: string | null;
+    cookies: Record<string, string>;
+  } | null> {
+    const { session, envelope } = candidate;
+    client.restoreSession(envelope.cookies);
+    client.restoreOtpChallenge(envelope.challengeToken, envelope.browserToken);
+    client.restoreAuthTokens(envelope.accessToken, envelope.refreshToken);
+
+    try {
+      const dashboard = await client.getDashboard();
+      await this.upstreamBalance
+        .captureFromDashboard(tenantId, dashboard)
+        .catch(() => undefined);
+    } catch {
+      await this.markSessionExpired(session.id);
+      return null;
+    }
+
+    const accessToken = client.getAccessToken() ?? envelope.accessToken;
+    if (!accessToken) {
+      await this.markSessionExpired(session.id);
+      return null;
+    }
+
+    const refreshToken = client.getRefreshToken() ?? envelope.refreshToken;
+    const trustedBrowserTokens =
+      client.getBrowserToken() ?? envelope.browserToken;
+    const cookies = client.sessionCookies();
+    const now = new Date();
+
+    // Refresh tokens rotate. Persist the new pair immediately so a later
+    // recharge does not try the already-consumed token and fall back to OTP.
+    await this.prisma.upstreamSession
+      .update({
+        where: { id: session.id },
+        data: {
+          cookieEnc: this.sessionEnvelope(client),
+          lastVerifiedAt: now,
+          expiresAt: this.sessionReuseExpiry(session.createdAt, now),
+        },
+      })
+      .catch((error: Error) => {
+        this.logger.warn(
+          `Could not persist refreshed upstream session: ${error.message}`,
+        );
+      });
+
+    return { accessToken, refreshToken, trustedBrowserTokens, cookies };
+  }
+
+  /**
+   * Serializes session activation per tenant. Refresh tokens rotate, so two
+   * concurrent recharges must not race and invalidate each other's token.
+   */
+  private async withSessionLock<T>(
+    tenantId: string,
+    work: () => Promise<T>,
+  ): Promise<T> {
+    const previous = this.sessionQueues.get(tenantId) ?? Promise.resolve();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const tail = previous.catch(() => undefined).then(() => gate);
+    this.sessionQueues.set(tenantId, tail);
+
+    await previous.catch(() => undefined);
+    try {
+      return await work();
+    } finally {
+      release();
+      if (this.sessionQueues.get(tenantId) === tail) {
+        this.sessionQueues.delete(tenantId);
+      }
+    }
+  }
+
+  /** Finds and verifies the latest stored session under the tenant lock. */
+  private async activateLatestSession(
+    tenantId: string,
+    client: TriangleClient,
+  ): Promise<{
+    session: StoredSession;
+    accessToken: string;
+    refreshToken: string | null;
+    trustedBrowserTokens: string | null;
+    cookies: Record<string, string>;
+  } | null> {
+    return this.withSessionLock(tenantId, async () => {
+      const candidate = await this.findReusableSession(tenantId);
+      if (!candidate) return null;
+      const activated = await this.activateStoredSession(
+        tenantId,
+        candidate,
+        client,
+      );
+      if (!activated) return null;
+      return { session: candidate.session, ...activated };
+    });
+  }
+
   /** True when Refresh can reuse a fresh active session or a pending login. */
   private async hasReusableSession(tenantId: string): Promise<boolean> {
-    const active = await this.prisma.upstreamSession.findFirst({
-      where: { tenantId, status: 'active' },
-      orderBy: { createdAt: 'desc' },
-      select: {
-        id: true,
-        status: true,
-        expiresAt: true,
-        lastVerifiedAt: true,
-        createdAt: true,
-      },
-    });
-    if (active) {
-      if (this.isSessionFresh(active)) return true;
-      await this.markSessionExpired(active.id);
-    }
+    const candidate = await this.findReusableSession(tenantId);
+    if (candidate) return true;
 
     const pending = await this.prisma.upstreamSession.findFirst({
       where: { tenantId, status: 'pending_otp' },
@@ -325,13 +502,7 @@ export class UpstreamSyncService implements OnModuleInit {
    * Session payload envelope: cookies + the OTP challenge/browser tokens.
    * Older rows stored plain cookies JSON — both shapes are accepted.
    */
-  private parseSessionEnvelope(cookieEnc: string): {
-    cookies: Record<string, string>;
-    challengeToken: string | null;
-    browserToken: string | null;
-    accessToken: string | null;
-    refreshToken: string | null;
-  } {
+  private parseSessionEnvelope(cookieEnc: string): SessionEnvelope {
     try {
       const parsed = JSON.parse(decryptString(cookieEnc));
       if (parsed && typeof parsed === 'object' && 'cookies' in parsed) {
@@ -413,32 +584,11 @@ export class UpstreamSyncService implements OnModuleInit {
     client: TriangleClient,
     runId: string | null,
     meta: { trigger: 'manual' | 'auto'; userId?: string },
-  ): Promise<'ok' | 'otp_required'> {
-    // 1. Reuse an active session when possible.
-    const active = await this.latestActiveSession(tenantId);
-    if (active?.cookieEnc && this.isSessionFresh(active)) {
-      try {
-        const envelope = this.parseSessionEnvelope(active.cookieEnc);
-        if (envelope.accessToken) {
-          client.restoreAuthTokens(envelope.accessToken, envelope.refreshToken);
-          client.restoreOtpChallenge(envelope.challengeToken, envelope.browserToken);
-          const dashboard = await client.getDashboard();
-          await this.upstreamBalance
-            .captureFromDashboard(tenantId, dashboard)
-            .catch(() => undefined);
-          await this.prisma.upstreamSession.update({
-            where: { id: active.id },
-            data: { lastVerifiedAt: new Date() },
-          });
-          return 'ok';
-        }
-      } catch {
-        // expired — fall through to a fresh browser login
-      }
-      await this.markSessionExpired(active.id);
-    } else if (active) {
-      await this.markSessionExpired(active.id);
-    }
+  ): Promise<'ok' | 'otp_required' | 'failed'> {
+    // 1. Reuse an active session when possible. A valid refresh token lets the
+    //    HTTP client renew an expired access token without another OTP.
+    const activated = await this.activateLatestSession(tenantId, client);
+    if (activated) return 'ok';
 
     // 2. Open an OTP window so the SMS webhook stores the forwarded code.
     const window = await this.otpWindows.start(tenantId, {
@@ -475,9 +625,32 @@ export class UpstreamSyncService implements OnModuleInit {
         },
       });
     } catch (error) {
-      await this.otpWindows.fail(window.id, (error as Error).message).catch(() => undefined);
-      this.logger.warn(`Browser login failed: ${(error as Error).message}`);
-      return 'otp_required';
+      const message = (error as Error)?.message ?? String(error);
+      await this.otpWindows.fail(window.id, message).catch(() => undefined);
+      this.logger.warn(`Browser login failed: ${message}`);
+
+      // A genuine OTP timeout is already handled by the sync-status watcher.
+      if (message.includes('OTP_NOT_RECEIVED')) {
+        return 'otp_required';
+      }
+
+      // Any other failure (missing browser, navigation error, bad credentials)
+      // must surface immediately instead of masquerading as a 5-minute OTP
+      // timeout.
+      const missingBrowser = /Executable doesn't exist|browserType\.launch/i.test(
+        message,
+      );
+      await this.syncStatus
+        .fail(runId, tenantId, {
+          step: 'browser_login',
+          code: missingBrowser ? 'BROWSER_MISSING' : 'BROWSER_LOGIN_FAILED',
+          message: missingBrowser
+            ? 'Headless browser is not installed on the server'
+            : 'Browser login failed before the OTP step',
+          detail: message,
+        })
+        .catch(() => undefined);
+      return 'failed';
     }
 
     await this.otpWindows.supersede(tenantId, 'session_reused').catch(() => undefined);
@@ -556,30 +729,11 @@ export class UpstreamSyncService implements OnModuleInit {
       })
       .catch(() => undefined);
 
-    // 1. Reuse the last active session, but only inside its fixed TTL.
-    const active = await this.latestActiveSession(tenantId);
-    if (active?.cookieEnc && this.isSessionFresh(active)) {
-      try {
-        const envelope = this.parseSessionEnvelope(active.cookieEnc);
-        client.restoreSession(envelope.cookies);
-        client.restoreOtpChallenge(envelope.challengeToken, envelope.browserToken);
-        client.restoreAuthTokens(envelope.accessToken, envelope.refreshToken);
-        const dashboard = await client.getDashboard();
-        await this.upstreamBalance
-          .captureFromDashboard(tenantId, dashboard)
-          .catch(() => undefined);
-        await this.prisma.upstreamSession.update({
-          where: { id: active.id },
-          data: { lastVerifiedAt: new Date() },
-        });
-        return 'ok';
-      } catch {
-        // Session rejected by upstream — expire it and fall through.
-      }
-      await this.markSessionExpired(active.id);
-    } else if (active) {
-      await this.markSessionExpired(active.id);
-    }
+    // 1. Reuse the last active session. A valid refresh token keeps it usable
+    //    after the access token expires, so regular recharges do not ask for
+    //    a new OTP every 15 minutes.
+    const activated = await this.activateLatestSession(tenantId, client);
+    if (activated) return 'ok';
 
     // 2. An OTP was already requested and is still fresh: wait for the SMS
     //    instead of requesting another one.
@@ -741,7 +895,7 @@ export class UpstreamSyncService implements OnModuleInit {
       const client = this.newClient();
       const mode = this.loginMode();
 
-      let state: 'ok' | 'otp_required' | 'cooldown';
+      let state: 'ok' | 'otp_required' | 'failed' | 'cooldown';
       if (mode === 'browser') {
         state = await this.ensureBrowserSession(tenantId, client, run.id, {
           trigger: meta.trigger ?? 'manual',
@@ -753,6 +907,10 @@ export class UpstreamSyncService implements OnModuleInit {
           trigger: meta.trigger ?? 'manual',
           userId: meta.userId,
         });
+      }
+
+      if (state === 'failed') {
+        return { ...empty(), status: 'failed', note: 'BROWSER_LOGIN_FAILED' };
       }
 
       if (state !== 'ok') {
@@ -1697,25 +1855,10 @@ export class UpstreamSyncService implements OnModuleInit {
     if (!jobs.length) return result;
 
     let client: TriangleClient | null = null;
-    const active = await this.latestActiveSession(tenantId);
-    if (active?.cookieEnc && this.isSessionFresh(active)) {
-      const candidate = this.newClient();
-      const envelope = this.parseSessionEnvelope(active.cookieEnc);
-      candidate.restoreSession(envelope.cookies);
-      candidate.restoreOtpChallenge(envelope.challengeToken, envelope.browserToken);
-      candidate.restoreAuthTokens(envelope.accessToken, envelope.refreshToken);
-      candidate.restoreCredentials(username, password);
-      try {
-        const dashboard = await candidate.getDashboard();
-        await this.upstreamBalance
-          .captureFromDashboard(tenantId, dashboard)
-          .catch(() => undefined);
-        client = candidate;
-      } catch {
-        await this.markSessionExpired(active.id);
-      }
-    } else if (active) {
-      await this.markSessionExpired(active.id);
+    const activeClient = this.newClient();
+    activeClient.restoreCredentials(username, password);
+    if (await this.activateLatestSession(tenantId, activeClient)) {
+      client = activeClient;
     }
 
     if (!client) {
@@ -1736,7 +1879,9 @@ export class UpstreamSyncService implements OnModuleInit {
           result.errors.push(
             loginResult === 'otp_required'
               ? 'OTP_REQUIRED — auto login started; queued jobs will run after OTP'
-              : 'LOGIN_COOLDOWN — waiting before the next auto login',
+              : loginResult === 'failed'
+                ? 'AUTO_LOGIN_FAILED — browser login failed; see error logs for details'
+                : 'LOGIN_COOLDOWN — waiting before the next auto login',
           );
           return result;
         }
@@ -1830,17 +1975,10 @@ export class UpstreamSyncService implements OnModuleInit {
     });
     if (!local?.area?.upstreamId) return null;
 
-    const session = await this.latestActiveSession(tenantId);
-    if (!session?.cookieEnc || !this.isSessionFresh(session)) return null;
-
-    const envelope = this.parseSessionEnvelope(session.cookieEnc);
-    if (!envelope.accessToken && !Object.keys(envelope.cookies).length) return null;
-
     const { username, password } = this.credentials;
     const client = this.newClient();
-    client.restoreSession(envelope.cookies);
-    client.restoreOtpChallenge(envelope.challengeToken, envelope.browserToken);
-    client.restoreAuthTokens(envelope.accessToken, envelope.refreshToken);
+    const activated = await this.activateLatestSession(tenantId, client);
+    if (!activated) return null;
     client.restoreCredentials(username, password);
 
     try {
@@ -1972,29 +2110,18 @@ export class UpstreamSyncService implements OnModuleInit {
         }
 
         let browserSession: BrowserSessionState | undefined;
-        const activeSession = await this.latestActiveSession(tenantId);
-        if (activeSession?.cookieEnc && this.isSessionFresh(activeSession)) {
-          const envelope = this.parseSessionEnvelope(activeSession.cookieEnc);
-          if (envelope.accessToken) {
-            const probe = this.newClient();
-            probe.restoreSession(envelope.cookies);
-            probe.restoreOtpChallenge(envelope.challengeToken, envelope.browserToken);
-            probe.restoreAuthTokens(envelope.accessToken, envelope.refreshToken);
-            probe.restoreCredentials(username, password);
-            try {
-              await probe.getDashboard();
-              browserSession = {
-                accessToken: envelope.accessToken,
-                refreshToken: envelope.refreshToken,
-                trustedBrowserTokens: envelope.browserToken,
-                cookies: envelope.cookies,
-              };
-            } catch {
-              await this.markSessionExpired(activeSession.id);
-            }
-          }
-        } else if (activeSession) {
-          await this.markSessionExpired(activeSession.id);
+        let activeSession: StoredSession | null = null;
+        const probe = this.newClient();
+        probe.restoreCredentials(username, password);
+        const activated = await this.activateLatestSession(tenantId, probe);
+        if (activated) {
+          activeSession = activated.session;
+          browserSession = {
+            accessToken: activated.accessToken,
+            refreshToken: activated.refreshToken,
+            trustedBrowserTokens: activated.trustedBrowserTokens,
+            cookies: activated.cookies,
+          };
         }
 
         const window = await this.otpWindows.start(tenantId, { trigger: 'auto' });
@@ -2061,10 +2188,36 @@ export class UpstreamSyncService implements OnModuleInit {
             },
           });
 
-          if (activeSession && (!browserSession || !login.reused)) {
-            await this.markSessionExpired(activeSession.id);
-          }
-          if (!browserSession || !login.reused) {
+          if (activeSession && browserSession && login.reused) {
+            // The browser may have refreshed/rotated the token pair during the
+            // recharge. Keep the stored session in sync so the next recharge
+            // can skip the OTP step.
+            await this.prisma.upstreamSession
+              .update({
+                where: { id: activeSession.id },
+                data: {
+                  cookieEnc: this.sessionEnvelopeFromTokens(
+                    login.accessToken,
+                    login.refreshToken,
+                    login.trustedBrowserTokens ??
+                      browserSession.trustedBrowserTokens,
+                    Object.keys(login.cookies).length
+                      ? login.cookies
+                      : browserSession.cookies,
+                  ),
+                  lastVerifiedAt: new Date(),
+                  expiresAt: this.sessionReuseExpiry(activeSession.createdAt),
+                },
+              })
+              .catch((error: Error) => {
+                this.logger.warn(
+                  `Could not persist reused upstream session: ${error.message}`,
+                );
+              });
+          } else {
+            if (activeSession) {
+              await this.markSessionExpired(activeSession.id);
+            }
             await this.prisma.upstreamSession.create({
               data: {
                 tenantId,

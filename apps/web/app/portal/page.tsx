@@ -570,7 +570,10 @@ export default function ClientPortalPage() {
                   onChange={(event) => setReferenceCode(event.target.value)}
                   placeholder="যেমন 1234"
                 />
-                <small>ভুল reference দিলে পেমেন্ট Review-এ যাবে।</small>
+                <small>
+                  Send Money করার সময় bKash/Nagad/Rocket-এর Reference ঘরে এই
+                  ৪-ডিজিট ID দিন। SMS-এ মিললে auto verify হবে।
+                </small>
               </div>
               <div className="live-field">
                 <label htmlFor="portal-amount">পরিমাণ (৳)</label>
@@ -592,8 +595,11 @@ export default function ClientPortalPage() {
             </div>
 
             <div className="demo-note" style={{ marginTop: 12 }}>
-              <strong>Trx ID লাগবে না।</strong> উপরের নম্বরে Send Money করে শুধু
-              reference (৪-ডিজিট User ID) ও sender number দিন। Invoice: {payInvoice.number}
+              <strong>গুরুত্বপূর্ণ:</strong> উপরের নম্বরে Send Money করার সময়
+              bKash/Nagad/Rocket-এর Reference ঘরে আপনার ৪-ডিজিট User ID লিখুন।
+              SMS-এ reference মিললে payment auto-verify হয়ে recharge হবে এবং
+              invoice print করা যাবে। না মিললে Review-এ যাবে। Invoice:{' '}
+              {payInvoice.number}
             </div>
 
             {payError ? <div className="live-error" style={{ marginTop: 14 }}>{payError}</div> : null}
@@ -613,8 +619,9 @@ export default function ClientPortalPage() {
               </button>
             </div>
             <p className="live-reveal-note">
-              পেমেন্ট pending থাকবে যতক্ষণ Staff Trx ID verify না করে। ভুল Trx দিলে
-              Reject হবে এবং আবার submit করা যাবে।
+              SMS-এ reference মিললে payment auto-verify হয়ে recharge queue হবে।
+              Reference না মিললে বা SMS না এলে Staff verify করবে; ভুল হলে Reject
+              হবে এবং আবার submit করা যাবে।
             </p>
           </div>
         </div>

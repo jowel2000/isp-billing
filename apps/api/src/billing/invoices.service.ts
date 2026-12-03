@@ -115,6 +115,102 @@ export class InvoicesService {
     return invoice;
   }
 
+  /**
+   * Creates a paid receipt/invoice for a successful auto-recharge payment
+   * that did not belong to a monthly invoice. The total equals the received
+   * amount, so the customer can print a zero-due invoice immediately.
+   */
+  async createRechargeReceipt(input: {
+    actor: AuthUser;
+    clientId: string;
+    amountPaisa: number;
+    durationDays: number;
+    packageName?: string | null;
+    provider: string;
+    trxId?: string | null;
+    referenceCode?: string | null;
+    paidAt?: Date | null;
+    paymentId?: string | null;
+    rechargeJobId?: string | null;
+  }) {
+    const paidAt = input.paidAt ?? new Date();
+    const periodEnd = new Date(
+      paidAt.getTime() + Math.max(1, input.durationDays) * 86_400_000,
+    );
+    const tenant = await this.prisma.tenant.findUnique({
+      where: { id: input.actor.tenantId },
+    });
+    const number = await this.nextInvoiceNumber(
+      input.actor.tenantId,
+      tenant?.code ?? 'TRG',
+    );
+    const amount = BigInt(input.amountPaisa);
+    const description = `${input.packageName?.trim() || 'Internet'} recharge — ${
+      input.durationDays
+    } day${input.durationDays === 1 ? '' : 's'}`;
+
+    const invoice = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.invoice.create({
+        data: {
+          tenantId: input.actor.tenantId,
+          clientId: input.clientId,
+          number,
+          issueDate: paidAt,
+          periodStart: paidAt,
+          periodEnd,
+          subtotal: amount,
+          discount: 0,
+          taxRate: 0,
+          taxAmount: 0,
+          total: amount,
+          paidAmount: amount,
+          dueAmount: 0,
+          status: 'paid',
+          notes: `Auto recharge receipt · ${input.provider.toUpperCase()}${
+            input.trxId ? ` · TrxID ${input.trxId}` : ''
+          }${input.referenceCode ? ` · Ref ${input.referenceCode}` : ''}`,
+          items: {
+            create: [
+              {
+                description,
+                quantity: 1,
+                unitPrice: amount,
+                amount,
+              },
+            ],
+          },
+        },
+        include: { items: true, client: true },
+      });
+
+      if (input.paymentId) {
+        await tx.payment.update({
+          where: { id: input.paymentId },
+          data: { invoiceId: created.id },
+        });
+      }
+      if (input.rechargeJobId) {
+        await tx.rechargeJob.update({
+          where: { id: input.rechargeJobId },
+          data: { invoiceId: created.id },
+        });
+      }
+
+      return created;
+    });
+
+    await this.audit(input.actor, 'invoice.recharge_receipt', invoice.id, {
+      number,
+      total: input.amountPaisa,
+      clientId: input.clientId,
+      durationDays: input.durationDays,
+      trxId: input.trxId ?? null,
+      referenceCode: input.referenceCode ?? null,
+    });
+
+    return invoice;
+  }
+
   async list(actor: AuthUser, query: ListInvoicesDto) {
     const page = query.page ?? 1;
     const limit = query.limit ?? 20;
@@ -201,6 +297,11 @@ export class InvoicesService {
         client: true,
         items: true,
         payments: { orderBy: { createdAt: 'desc' } },
+        rechargeJobs: {
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+          select: { id: true, status: true, durationDays: true },
+        },
       },
     });
     if (!invoice) throw new NotFoundException('Invoice not found');

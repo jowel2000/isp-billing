@@ -56,6 +56,8 @@ fi
 
 log "Installing locked dependencies"
 npm ci
+log "Installing Playwright browsers"
+npx playwright install chromium
 log "Generating Prisma client"
 npm run db:generate
 log "Building packages, API, and web"

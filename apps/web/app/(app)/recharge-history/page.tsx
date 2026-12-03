@@ -411,20 +411,38 @@ export default function RechargeHistoryPage() {
                         {row.payment?.trxId ?? row.payment?.referenceCode ?? '—'}
                       </td>
                       <td>
-                        {row.status === 'failed' && canRetry ? (
-                          <button
-                            className="demo-btn primary sm"
-                            type="button"
-                            disabled={retryingId === row.id}
-                            onClick={() => setConfirmRetry(row)}
-                            title={row.lastError ?? 'Retry recharge'}
-                          >
-                            <Icon name="trend-up" size={13} />
-                            {retryingId === row.id ? 'Retrying…' : 'Retry'}
-                          </button>
-                        ) : (
-                          <span className="live-table-muted">—</span>
-                        )}
+                        <div className="live-actions">
+                          {row.invoice ? (
+                            <button
+                              className="demo-btn sm"
+                              type="button"
+                              onClick={() =>
+                                window.open(
+                                  `/invoice-print/${row.invoice?.id}?auto=1`,
+                                  '_blank',
+                                  'noopener,noreferrer',
+                                )
+                              }
+                            >
+                              Print
+                            </button>
+                          ) : null}
+                          {row.status === 'failed' && canRetry ? (
+                            <button
+                              className="demo-btn primary sm"
+                              type="button"
+                              disabled={retryingId === row.id}
+                              onClick={() => setConfirmRetry(row)}
+                              title={row.lastError ?? 'Retry recharge'}
+                            >
+                              <Icon name="trend-up" size={13} />
+                              {retryingId === row.id ? 'Retrying…' : 'Retry'}
+                            </button>
+                          ) : null}
+                          {!row.invoice && !(row.status === 'failed' && canRetry) ? (
+                            <span className="live-table-muted">—</span>
+                          ) : null}
+                        </div>
                       </td>
                     </tr>
                   ))}

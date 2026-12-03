@@ -122,6 +122,11 @@ export interface ApiInvoice {
     amount: number;
   }>;
   payments?: ApiPayment[];
+  rechargeJobs?: Array<{
+    id: string;
+    status: string;
+    durationDays: number | null;
+  }>;
 }
 
 export interface InvoiceSummary {
@@ -627,7 +632,12 @@ export interface SmsInboundRecord {
   error: string | null;
   receivedAt: string | null;
   createdAt: string;
-  payment: { id: string; status: string; amount: number } | null;
+  payment: {
+    id: string;
+    status: string;
+    amount: number;
+    invoice?: { id: string; number: string } | null;
+  } | null;
 }
 
 export function getSmsInbound(params: {
