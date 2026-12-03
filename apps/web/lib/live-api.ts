@@ -230,7 +230,10 @@ export async function liveFetch<T>(
     response = await fetch(`${API_URL}${path}`, {
       ...options,
       headers: {
-        'Content-Type': 'application/json',
+        // FormData must set its own multipart boundary.
+        ...(options.body instanceof FormData
+          ? {}
+          : { 'Content-Type': 'application/json' }),
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(options.headers || {}),
       },
@@ -320,6 +323,87 @@ export function revealClient(id: string, field: 'pppoe' | 'nid') {
   return liveFetch<{ field: string; value: string }>(`/clients/${id}/reveal`, {
     method: 'POST',
     body: JSON.stringify({ field }),
+  });
+}
+
+export interface ClientBillImportRow {
+  row: number;
+  username: string;
+  referenceId: string;
+  mobileNumber: string;
+  address: string;
+  currentMonthlyBillTaka: number | null;
+  newMonthlyBillTaka: number;
+  clientId: string | null;
+  clientName: string | null;
+  area: string | null;
+  changed: boolean;
+  errors: string[];
+}
+
+export interface ClientBillImportPreview {
+  fileName: string;
+  sheetName: string;
+  totalRows: number;
+  validRows: number;
+  errorRows: number;
+  changedRows: number;
+  unchangedRows: number;
+  rows: ClientBillImportRow[];
+  updates: Array<{ row: number; clientId: string; monthlyAmountPaisa: number }>;
+}
+
+export interface ClientBillApplyResult {
+  updated: number;
+}
+
+/** Download a generated .xlsx with a one-off authenticated fetch. */
+export async function downloadClientBillTemplate(
+  area: 'BHABANIPUR' | 'MOCHAGORA',
+) {
+  const path = `/clients/bulk/template?area=${encodeURIComponent(area)}`;
+  const fetchOnce = (token: string | null) =>
+    fetch(`${API_URL}${path}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+
+  let response = await fetchOnce(getAccessToken());
+  if (response.status === 401 && (await refreshSession())) {
+    response = await fetchOnce(getAccessToken());
+  }
+  if (!response.ok) {
+    const data = await response.json().catch(() => null);
+    const message = Array.isArray(data?.message)
+      ? data.message.join(', ')
+      : data?.message || `Download failed (${response.status})`;
+    throw new LiveApiError(message, response.status);
+  }
+
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `monthly-bills-${area.toLowerCase()}.xlsx`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function previewClientBillImport(file: File) {
+  const form = new FormData();
+  form.append('file', file);
+  return liveFetch<ClientBillImportPreview>('/clients/bulk/import/preview', {
+    method: 'POST',
+    body: form,
+  });
+}
+
+export function applyClientBillImport(
+  updates: ClientBillImportPreview['updates'],
+) {
+  return liveFetch<ClientBillApplyResult>('/clients/bulk/import/apply', {
+    method: 'POST',
+    body: JSON.stringify({ updates }),
   });
 }
 

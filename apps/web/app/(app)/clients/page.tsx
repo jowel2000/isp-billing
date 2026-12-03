@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
+import { ClientBillImportModal } from '@/components/client-bill-import-modal';
 import { ClientFormModal } from '@/components/client-form-modal';
 import { ClientHistoryModal } from '@/components/client-history-modal';
 import { ClientPasswordModal } from '@/components/client-password-modal';
@@ -104,7 +105,9 @@ export default function LiveClientsPage() {
   const [packageClient, setPackageClient] = useState<ApiClient | null>(null);
   const [impersonating, setImpersonating] = useState<string | null>(null);
   const [toast, setToast] = useState<{ message: string; error?: boolean } | null>(null);
+  const [billModal, setBillModal] = useState(false);
 
+  const canView = user?.permissions.includes('clients.view') ?? false;
   const canCreate = user?.permissions.includes('clients.create') ?? false;
   const canEdit = user?.permissions.includes('clients.edit') ?? false;
   const canImpersonate =
@@ -353,6 +356,16 @@ export default function LiveClientsPage() {
           </p>
         </div>
         <div className="demo-actions">
+          {canView ? (
+            <button
+              className="demo-btn ghost"
+              type="button"
+              onClick={() => setBillModal(true)}
+            >
+              <Icon name="download" size={15} />
+              Import / Export
+            </button>
+          ) : null}
           <button
             className="demo-btn ghost"
             type="button"
@@ -832,6 +845,17 @@ export default function LiveClientsPage() {
         পারবে। PPPoE/NID reveal করলে প্রতিটি action audit log-এ যাবে এবং ৩০ সেকেন্ড
         পর auto-hide হবে।
       </div>
+
+      {billModal ? (
+        <ClientBillImportModal
+          canImport={canEdit}
+          onClose={() => setBillModal(false)}
+          onApplied={(message) => {
+            setToast({ message });
+            setReloadKey((key) => key + 1);
+          }}
+        />
+      ) : null}
 
       {formMode ? (
         <ClientFormModal
