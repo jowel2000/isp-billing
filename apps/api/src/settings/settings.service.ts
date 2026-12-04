@@ -1,16 +1,38 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AuthUser } from '../auth/types/auth-user';
-import { encryptString } from '../common/crypto';
+import { decryptString, encryptString } from '../common/crypto';
 import { UpdateAutoRechargeDto } from './dto/update-auto-recharge.dto';
+import { UpdateBkashSettingsDto } from './dto/update-bkash-settings.dto';
 import { UpdateBrandingDto } from './dto/update-branding.dto';
 import { UpdatePaymentDto } from './dto/update-payment.dto';
 import { UpdateSmsDto } from './dto/update-sms.dto';
 import { UpdateTaxDto } from './dto/update-tax.dto';
 
+interface BkashCredentials {
+  apiBaseUrl?: string;
+  appKey?: string;
+  appSecret?: string;
+  username?: string;
+  password?: string;
+  environment?: 'sandbox' | 'live';
+  apiEnabled?: boolean;
+  webhookSecret?: string;
+  webhookEnabled?: boolean;
+}
+
 @Injectable()
 export class SettingsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly config: ConfigService,
+  ) {}
 
   async getTax(tenantId: string) {
     const existing = await this.prisma.taxSetting.findUnique({ where: { tenantId } });
@@ -151,6 +173,210 @@ export class SettingsService {
       isActive: gateway.isActive,
       updatedAt: gateway.updatedAt,
     };
+  }
+
+  /** bKash-only API + webhook settings. Secrets are never returned. */
+  async getBkash(tenantId: string) {
+    const gateway = await this.prisma.paymentGateway.findFirst({
+      where: { tenantId, type: 'bkash' },
+      select: { id: true, credentialsEnc: true, isActive: true, updatedAt: true },
+    });
+    const credentials = this.readBkashCredentials(gateway?.credentialsEnc);
+
+    return {
+      id: gateway?.id ?? null,
+      apiBaseUrl: credentials.apiBaseUrl ?? '',
+      environment: credentials.environment ?? 'sandbox',
+      enabled: Boolean(credentials.apiEnabled),
+      hasAppKey: Boolean(credentials.appKey),
+      hasAppSecret: Boolean(credentials.appSecret),
+      hasUsername: Boolean(credentials.username),
+      hasPassword: Boolean(credentials.password),
+      webhookUrl: this.bkashWebhookUrl(tenantId),
+      hasWebhookSecret: Boolean(credentials.webhookSecret),
+      webhookSecretHint: credentials.webhookSecret
+        ? `••••${credentials.webhookSecret.slice(-4)}`
+        : null,
+      webhookEnabled: Boolean(credentials.webhookEnabled),
+      webhookStatus:
+        credentials.webhookEnabled && credentials.webhookSecret
+          ? 'configured'
+          : 'not_configured',
+      updatedAt: gateway?.updatedAt ?? null,
+    };
+  }
+
+  async updateBkash(actor: AuthUser, dto: UpdateBkashSettingsDto) {
+    const existing = await this.prisma.paymentGateway.findFirst({
+      where: { tenantId: actor.tenantId, type: 'bkash' },
+    });
+    const current = this.readBkashCredentials(existing?.credentialsEnc);
+
+    const credentials: BkashCredentials = {
+      apiBaseUrl: dto.apiBaseUrl?.trim() || current.apiBaseUrl || '',
+      appKey: dto.appKey?.trim() || current.appKey || '',
+      appSecret: dto.appSecret || current.appSecret || '',
+      username: dto.username?.trim() || current.username || '',
+      password: dto.password || current.password || '',
+      environment: dto.environment ?? current.environment ?? 'sandbox',
+      apiEnabled: dto.enabled ?? current.apiEnabled ?? false,
+      webhookSecret: dto.webhookSecret || current.webhookSecret || '',
+      webhookEnabled: dto.webhookEnabled ?? current.webhookEnabled ?? false,
+    };
+    const enabled = Boolean(credentials.apiEnabled);
+
+    const missing: string[] = [];
+    if (enabled) {
+      if (!credentials.apiBaseUrl) missing.push('API Base URL');
+      if (!credentials.appKey) missing.push('App Key');
+      if (!credentials.appSecret) missing.push('App Secret');
+      if (!credentials.username) missing.push('Username');
+      if (!credentials.password) missing.push('Password');
+    }
+    if (credentials.webhookEnabled && !credentials.webhookSecret) {
+      missing.push('Webhook Secret');
+    }
+    if (missing.length) {
+      throw new BadRequestException(
+        `bKash চালু করতে প্রয়োজন: ${missing.join(', ')}`,
+      );
+    }
+
+    if (
+      credentials.apiBaseUrl &&
+      !/^https?:\/\//i.test(credentials.apiBaseUrl)
+    ) {
+      throw new BadRequestException(
+        'API Base URL অবশ্যই http:// বা https:// দিয়ে শুরু হতে হবে',
+      );
+    }
+
+    const data = {
+      type: 'bkash',
+      credentialsEnc: encryptString(JSON.stringify(credentials)),
+      label: existing?.label ?? 'bKash Merchant',
+      instructions:
+        existing?.instructions ??
+        'bKash Merchant-এ Send Money / Payment করে reference submit করুন।',
+      merchantNumber: existing?.merchantNumber ?? null,
+      merchantActive: existing?.merchantActive ?? false,
+      personalNumber: existing?.personalNumber ?? null,
+      personalLabel: existing?.personalLabel ?? 'bKash Personal',
+      personalInstructions:
+        existing?.personalInstructions ??
+        'bKash Personal-এ Send Money করে reference submit করুন।',
+      personalActive: existing?.personalActive ?? false,
+    };
+
+    const gateway = existing
+      ? await this.prisma.paymentGateway.update({
+          where: { id: existing.id },
+          data,
+        })
+      : await this.prisma.paymentGateway.create({
+          data: {
+            id: `${actor.tenantId}-bkash`,
+            tenantId: actor.tenantId,
+            ...data,
+          },
+        });
+
+    await this.audit(actor, 'settings.bkash.update', gateway.id, {
+      enabled,
+      environment: credentials.environment,
+      hasAppKey: Boolean(credentials.appKey),
+      hasAppSecret: Boolean(credentials.appSecret),
+      hasUsername: Boolean(credentials.username),
+      hasPassword: Boolean(credentials.password),
+      hasWebhookSecret: Boolean(credentials.webhookSecret),
+      webhookEnabled: credentials.webhookEnabled,
+    });
+
+    return this.getBkash(actor.tenantId);
+  }
+
+  /** Public bKash webhook: verifies the shared secret and logs a safe summary. */
+  async handleBkashWebhook(
+    tenantId: string,
+    secret: string | null | undefined,
+    payload: unknown,
+  ) {
+    const gateway = await this.prisma.paymentGateway.findFirst({
+      where: { tenantId, type: 'bkash' },
+      select: { id: true, credentialsEnc: true },
+    });
+    if (!gateway) {
+      throw new UnauthorizedException('bKash webhook is not configured');
+    }
+    const credentials = this.readBkashCredentials(gateway.credentialsEnc);
+    if (
+      !credentials.webhookEnabled ||
+      !credentials.webhookSecret ||
+      !secret ||
+      !this.secureEqual(secret, credentials.webhookSecret)
+    ) {
+      throw new UnauthorizedException('Invalid bKash webhook secret');
+    }
+
+    const body =
+      payload && typeof payload === 'object'
+        ? (payload as Record<string, unknown>)
+        : {};
+    const pick = (value: unknown) =>
+      typeof value === 'string' || typeof value === 'number'
+        ? String(value).slice(0, 200)
+        : null;
+
+    await this.prisma.auditLog
+      .create({
+        data: {
+          tenantId,
+          action: 'bkash.webhook.received',
+          entityType: 'payment_gateway',
+          entityId: gateway.id,
+          after: JSON.stringify({
+            keys: Object.keys(body).slice(0, 20),
+            trxID: pick(body.trxID ?? body.trxId),
+            paymentID: pick(body.paymentID ?? body.paymentId),
+            amount: pick(body.amount),
+            status: pick(body.status ?? body.transactionStatus),
+            reference: pick(body.reference ?? body.merchantInvoiceNumber),
+          }),
+        },
+      })
+      .catch(() => undefined);
+
+    return { received: true };
+  }
+
+  private readBkashCredentials(
+    encrypted: string | null | undefined,
+  ): BkashCredentials {
+    if (!encrypted) return {};
+    try {
+      const parsed = JSON.parse(decryptString(encrypted));
+      return parsed && typeof parsed === 'object'
+        ? (parsed as BkashCredentials)
+        : {};
+    } catch {
+      return {};
+    }
+  }
+
+  private bkashWebhookUrl(tenantId: string) {
+    const configured =
+      this.config.get<string>('PUBLIC_API_URL') ||
+      this.config.get<string>('CORS_ORIGIN') ||
+      `http://localhost:${this.config.get<string>('PORT') || 3001}`;
+    const base = configured.replace(/\/+$/, '');
+    const apiBase = base.endsWith('/api/v1') ? base : `${base}/api/v1`;
+    return `${apiBase}/webhooks/bkash/${tenantId}`;
+  }
+
+  private secureEqual(left: string, right: string) {
+    const a = createHash('sha256').update(left).digest();
+    const b = createHash('sha256').update(right).digest();
+    return timingSafeEqual(a, b);
   }
 
   async getSms(tenantId: string) {

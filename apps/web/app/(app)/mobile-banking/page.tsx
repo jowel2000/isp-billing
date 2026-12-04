@@ -1,10 +1,121 @@
 'use client';
 
+import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { Icon } from '@/components/icon';
 import { useLiveAuth } from '@/lib/live-auth';
-import type { PaymentSettings } from '@/lib/live-api';
-import { getPaymentSettings, updatePaymentSettings } from '@/lib/live-api';
+import type { BkashSettings, PaymentSettings } from '@/lib/live-api';
+import {
+  getBkashSettings,
+  getPaymentSettings,
+  updateBkashSettings,
+  updatePaymentSettings,
+} from '@/lib/live-api';
+
+const BKASH_DEFAULT_URLS = {
+  sandbox: 'https://tokenized.sandbox.bka.sh/v1.2.0-beta',
+  live: 'https://tokenized.pay.bka.sh/v1.2.0-beta',
+} as const;
+
+interface BkashForm {
+  apiBaseUrl: string;
+  appKey: string;
+  appSecret: string;
+  username: string;
+  password: string;
+  environment: 'sandbox' | 'live';
+  enabled: boolean;
+  webhookSecret: string;
+  webhookEnabled: boolean;
+}
+
+function bkashFormFrom(settings: BkashSettings): BkashForm {
+  return {
+    apiBaseUrl:
+      settings.apiBaseUrl || BKASH_DEFAULT_URLS[settings.environment],
+    appKey: '',
+    appSecret: '',
+    username: '',
+    password: '',
+    environment: settings.environment,
+    enabled: settings.enabled,
+    webhookSecret: '',
+    webhookEnabled: settings.webhookEnabled,
+  };
+}
+
+const EMPTY_BKASH_FORM: BkashForm = {
+  apiBaseUrl: BKASH_DEFAULT_URLS.sandbox,
+  appKey: '',
+  appSecret: '',
+  username: '',
+  password: '',
+  environment: 'sandbox',
+  enabled: false,
+  webhookSecret: '',
+  webhookEnabled: false,
+};
+
+function BkashSecretField({
+  id,
+  label,
+  value,
+  onChange,
+  saved,
+  show,
+  onToggle,
+  placeholder,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  saved?: boolean;
+  show: boolean;
+  onToggle: () => void;
+  placeholder: string;
+}) {
+  return (
+    <div className="live-field">
+      <label htmlFor={id}>{label}</label>
+      <div className="bkash-secret-row">
+        <input
+          id={id}
+          type={show ? 'text' : 'password'}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          placeholder={saved ? 'Saved •••• — পরিবর্তন করতে নতুন value দিন' : placeholder}
+          autoComplete="new-password"
+        />
+        <button
+          className="demo-icon-btn bkash-eye-btn"
+          type="button"
+          onClick={onToggle}
+          aria-label={show ? 'Hide value' : 'Show value'}
+          title={show ? 'Hide value' : 'Show value'}
+        >
+          <Icon name={show ? 'eye-off' : 'eye'} size={16} />
+        </button>
+      </div>
+      {saved ? <small className="bkash-saved-note">Saved securely — value দেখানো হয় না।</small> : null}
+    </div>
+  );
+}
+
+async function copyToClipboard(text: string) {
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.style.position = 'fixed';
+  area.style.opacity = '0';
+  document.body.appendChild(area);
+  area.select();
+  document.execCommand('copy');
+  area.remove();
+}
 
 const PROVIDERS = [
   { type: 'bkash', label: 'bKash' },
@@ -48,6 +159,10 @@ export default function MobileBankingPage() {
   );
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState('');
+  const [bkash, setBkash] = useState<BkashSettings | null>(null);
+  const [bkashForm, setBkashForm] = useState<BkashForm>(EMPTY_BKASH_FORM);
+  const [showBkash, setShowBkash] = useState<Record<string, boolean>>({});
+  const [savingBkash, setSavingBkash] = useState(false);
   const [toast, setToast] = useState<{ message: string; error?: boolean } | null>(null);
 
   const canManage = user?.permissions.includes('settings.payment') ?? false;
@@ -61,7 +176,10 @@ export default function MobileBankingPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const gateways = await getPaymentSettings();
+      const [gateways, bkashSettings] = await Promise.all([
+        getPaymentSettings(),
+        getBkashSettings(),
+      ]);
       setForms((current) => {
         const next = { ...current };
         for (const provider of PROVIDERS) {
@@ -70,6 +188,8 @@ export default function MobileBankingPage() {
         }
         return next;
       });
+      setBkash(bkashSettings);
+      setBkashForm(bkashFormFrom(bkashSettings));
     } catch (err) {
       setToast({
         message: err instanceof Error ? err.message : 'সেটিংস লোড করা যায়নি',
@@ -119,6 +239,100 @@ export default function MobileBankingPage() {
     }
   }
 
+  function updateBkashForm(patch: Partial<BkashForm>) {
+    setBkashForm((current) => ({ ...current, ...patch }));
+  }
+
+  function toggleBkashSecret(key: string) {
+    setShowBkash((current) => ({ ...current, [key]: !current[key] }));
+  }
+
+  function changeBkashEnvironment(environment: 'sandbox' | 'live') {
+    setBkashForm((current) => {
+      const previousDefault = BKASH_DEFAULT_URLS[current.environment];
+      const nextDefault = BKASH_DEFAULT_URLS[environment];
+      return {
+        ...current,
+        environment,
+        apiBaseUrl:
+          !current.apiBaseUrl || current.apiBaseUrl === previousDefault
+            ? nextDefault
+            : current.apiBaseUrl,
+      };
+    });
+  }
+
+  async function copyBkashWebhook() {
+    if (!bkash?.webhookUrl) {
+      setToast({ message: 'Webhook URL পাওয়া যায়নি', error: true });
+      return;
+    }
+    try {
+      await copyToClipboard(bkash.webhookUrl);
+      setToast({ message: 'Webhook URL copied।' });
+    } catch {
+      setToast({ message: 'Copy করা যায়নি', error: true });
+    }
+  }
+
+  async function saveBkash() {
+    if (!bkashForm.apiBaseUrl.trim()) {
+      setToast({ message: 'API Base URL দিন', error: true });
+      return;
+    }
+
+    const missing: string[] = [];
+    if (bkashForm.enabled) {
+      if (!bkashForm.appKey.trim() && !bkash?.hasAppKey) missing.push('App Key');
+      if (!bkashForm.appSecret && !bkash?.hasAppSecret) missing.push('App Secret');
+      if (!bkashForm.username.trim() && !bkash?.hasUsername) missing.push('Username');
+      if (!bkashForm.password && !bkash?.hasPassword) missing.push('Password');
+    }
+    if (
+      bkashForm.webhookEnabled &&
+      !bkashForm.webhookSecret &&
+      !bkash?.hasWebhookSecret
+    ) {
+      missing.push('Webhook Secret');
+    }
+    if (missing.length) {
+      setToast({
+        message: `bKash চালু করতে প্রয়োজন: ${missing.join(', ')}`,
+        error: true,
+      });
+      return;
+    }
+
+    setSavingBkash(true);
+    try {
+      const updated = await updateBkashSettings({
+        apiBaseUrl: bkashForm.apiBaseUrl.trim(),
+        environment: bkashForm.environment,
+        enabled: bkashForm.enabled,
+        webhookEnabled: bkashForm.webhookEnabled,
+        ...(bkashForm.appKey.trim() ? { appKey: bkashForm.appKey.trim() } : {}),
+        ...(bkashForm.appSecret ? { appSecret: bkashForm.appSecret } : {}),
+        ...(bkashForm.username.trim()
+          ? { username: bkashForm.username.trim() }
+          : {}),
+        ...(bkashForm.password ? { password: bkashForm.password } : {}),
+        ...(bkashForm.webhookSecret
+          ? { webhookSecret: bkashForm.webhookSecret }
+          : {}),
+      });
+      setBkash(updated);
+      setBkashForm(bkashFormFrom(updated));
+      setToast({ message: 'bKash API ও Webhook সেটিংস সেভ হয়েছে।' });
+    } catch (err) {
+      setToast({
+        message: err instanceof Error ? err.message : 'bKash সেটিংস সেভ করা যায়নি',
+        error: true,
+      });
+    } finally {
+      setSavingBkash(false);
+    }
+  }
+
   if (!canManage) {
     return (
       <div className="demo-note">
@@ -162,6 +376,246 @@ export default function MobileBankingPage() {
         </div>
       ) : (
         <>
+          <article className="demo-card bkash-api-card">
+            <div className="bkash-api-head">
+              <div>
+                <div className="bkash-api-title">
+                  <h3>bKash API &amp; Webhook</h3>
+                  <span
+                    className={`demo-badge ${
+                      bkashForm.enabled ? 'green' : 'gray'
+                    }`}
+                  >
+                    {bkashForm.enabled ? 'Enabled' : 'Disabled'}
+                  </span>
+                  <span
+                    className={`demo-badge ${
+                      bkashForm.webhookEnabled &&
+                      (bkash?.hasWebhookSecret || bkashForm.webhookSecret)
+                        ? 'green'
+                        : 'amber'
+                    }`}
+                  >
+                    {bkashForm.webhookEnabled &&
+                    (bkash?.hasWebhookSecret || bkashForm.webhookSecret)
+                      ? 'Webhook configured'
+                      : 'Webhook not configured'}
+                  </span>
+                </div>
+                <p>
+                  শুধু bKash API credentials ও webhook settings—অন্য কোনো mobile
+                  banking provider এখানে নেই।
+                </p>
+              </div>
+              <Link
+                href="/mobile-banking/bkash-guide"
+                className="demo-btn primary bkash-guide-link"
+              >
+                <Icon name="sparkles" size={15} />
+                কিভাবে অ্যাড করবেন (How to Setup)
+              </Link>
+            </div>
+
+            <div className="bkash-api-grid">
+              <div className="live-field bkash-api-url-field">
+                <label htmlFor="bkash-api-url">API Base URL</label>
+                <input
+                  id="bkash-api-url"
+                  value={bkashForm.apiBaseUrl}
+                  onChange={(event) =>
+                    updateBkashForm({ apiBaseUrl: event.target.value })
+                  }
+                  placeholder={BKASH_DEFAULT_URLS.sandbox}
+                />
+                <small>
+                  Sandbox: {BKASH_DEFAULT_URLS.sandbox} · Live:{' '}
+                  {BKASH_DEFAULT_URLS.live}
+                </small>
+              </div>
+
+              <div className="live-field">
+                <label htmlFor="bkash-environment">Environment</label>
+                <select
+                  id="bkash-environment"
+                  className="demo-select"
+                  value={bkashForm.environment}
+                  onChange={(event) =>
+                    changeBkashEnvironment(
+                      event.target.value as 'sandbox' | 'live',
+                    )
+                  }
+                >
+                  <option value="sandbox">Sandbox (Test)</option>
+                  <option value="live">Live (Production)</option>
+                </select>
+              </div>
+
+              <BkashSecretField
+                id="bkash-app-key"
+                label="App Key"
+                value={bkashForm.appKey}
+                onChange={(value) => updateBkashForm({ appKey: value })}
+                saved={bkash?.hasAppKey}
+                show={Boolean(showBkash.appKey)}
+                onToggle={() => toggleBkashSecret('appKey')}
+                placeholder="bKash App Key"
+              />
+
+              <BkashSecretField
+                id="bkash-app-secret"
+                label="App Secret"
+                value={bkashForm.appSecret}
+                onChange={(value) => updateBkashForm({ appSecret: value })}
+                saved={bkash?.hasAppSecret}
+                show={Boolean(showBkash.appSecret)}
+                onToggle={() => toggleBkashSecret('appSecret')}
+                placeholder="bKash App Secret"
+              />
+
+              <div className="live-field">
+                <label htmlFor="bkash-username">Username</label>
+                <input
+                  id="bkash-username"
+                  value={bkashForm.username}
+                  onChange={(event) =>
+                    updateBkashForm({ username: event.target.value })
+                  }
+                  placeholder={
+                    bkash?.hasUsername
+                      ? 'Saved — পরিবর্তন করতে নতুন value দিন'
+                      : 'bKash API username'
+                  }
+                  autoComplete="off"
+                />
+                {bkash?.hasUsername ? (
+                  <small className="bkash-saved-note">
+                    Username saved securely.
+                  </small>
+                ) : null}
+              </div>
+
+              <BkashSecretField
+                id="bkash-password"
+                label="Password"
+                value={bkashForm.password}
+                onChange={(value) => updateBkashForm({ password: value })}
+                saved={bkash?.hasPassword}
+                show={Boolean(showBkash.password)}
+                onToggle={() => toggleBkashSecret('password')}
+                placeholder="bKash API password"
+              />
+            </div>
+
+            <label className="mb-active-row bkash-enabled-row">
+              <input
+                type="checkbox"
+                checked={bkashForm.enabled}
+                onChange={(event) =>
+                  updateBkashForm({ enabled: event.target.checked })
+                }
+              />
+              bKash API Enabled
+            </label>
+
+            <div className="bkash-webhook-block">
+              <div className="bkash-webhook-head">
+                <div>
+                  <h4>Webhook Settings</h4>
+                  <p>
+                    bKash portal-এ এই URL ও secret দিয়ে webhook verification
+                    চালু করুন।
+                  </p>
+                </div>
+                <span
+                  className={`demo-badge ${
+                    bkashForm.webhookEnabled &&
+                    (bkash?.hasWebhookSecret || bkashForm.webhookSecret)
+                      ? 'green'
+                      : 'amber'
+                  }`}
+                >
+                  {bkashForm.webhookEnabled &&
+                  (bkash?.hasWebhookSecret || bkashForm.webhookSecret)
+                    ? 'Configured'
+                    : 'Not configured'}
+                </span>
+              </div>
+
+              <div className="live-field">
+                <label htmlFor="bkash-webhook-url">Webhook URL</label>
+                <div className="bkash-copy-row">
+                  <input
+                    id="bkash-webhook-url"
+                    value={bkash?.webhookUrl ?? ''}
+                    readOnly
+                    placeholder="Save করার পর URL দেখা যাবে"
+                  />
+                  <button
+                    className="demo-btn sm"
+                    type="button"
+                    onClick={copyBkashWebhook}
+                    disabled={!bkash?.webhookUrl}
+                  >
+                    <Icon name="invoice" size={14} />
+                    Copy
+                  </button>
+                </div>
+                <small>
+                  এই URL bKash merchant portal-এর webhook settings-এ দিন।
+                </small>
+              </div>
+
+              <BkashSecretField
+                id="bkash-webhook-secret"
+                label="Webhook Secret / Verification Key"
+                value={bkashForm.webhookSecret}
+                onChange={(value) =>
+                  updateBkashForm({ webhookSecret: value })
+                }
+                saved={bkash?.hasWebhookSecret}
+                show={Boolean(showBkash.webhookSecret)}
+                onToggle={() => toggleBkashSecret('webhookSecret')}
+                placeholder="bKash webhook secret"
+              />
+
+              <label className="mb-active-row">
+                <input
+                  type="checkbox"
+                  checked={bkashForm.webhookEnabled}
+                  onChange={(event) =>
+                    updateBkashForm({ webhookEnabled: event.target.checked })
+                  }
+                />
+                bKash Webhook চালু
+              </label>
+              {bkash?.webhookSecretHint ? (
+                <small className="bkash-saved-note">
+                  Saved webhook secret: {bkash.webhookSecretHint}
+                </small>
+              ) : null}
+            </div>
+
+            <div className="live-form-actions">
+              <button
+                className="demo-btn primary"
+                type="button"
+                onClick={saveBkash}
+                disabled={savingBkash}
+              >
+                <Icon name="check" size={14} />
+                {savingBkash
+                  ? 'সেভ হচ্ছে…'
+                  : 'bKash API ও Webhook সেটিংস সেভ'}
+              </button>
+            </div>
+
+            <div className="demo-note bkash-security-note">
+              <strong>Security:</strong> App Secret, Password ও Webhook Secret
+              backend-এ encrypted থাকে। Saved secret UI-তে আবার দেখানো হয় না;
+              পরিবর্তন করতে নতুন value দিন।
+            </div>
+          </article>
+
           <section className="demo-grid-2 equal mobile-banking-section">
             {PROVIDERS.map((provider) => {
               const form = forms[provider.type];

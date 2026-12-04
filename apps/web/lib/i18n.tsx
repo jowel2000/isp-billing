@@ -46,6 +46,7 @@ const dictionary: Record<string, { bn: string; en: string }> = {
   'page.reports': { bn: 'রিপোর্ট', en: 'Reports' },
   'page.users': { bn: 'ইউজার ও পারমিশন', en: 'Users & Permissions' },
   'page.mobileBanking': { bn: 'মোবাইল ব্যাংকিং', en: 'Mobile Banking' },
+  'page.bkashGuide': { bn: 'bKash API সেটআপ গাইড', en: 'bKash API Setup Guide' },
   'page.branding': { bn: 'ব্র্যান্ডিং', en: 'Branding' },
   'page.ai': { bn: 'AI কন্ট্রোল সেন্টার', en: 'AI Control Center' },
   'page.settings': { bn: 'সেটিংস', en: 'Settings' },

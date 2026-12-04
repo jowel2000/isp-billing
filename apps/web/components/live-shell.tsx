@@ -148,6 +148,7 @@ const PAGE_TITLES: Record<string, string> = {
   '/package-changes': 'page.packageChanges',
   '/ai': 'page.ai',
   '/mobile-banking': 'page.mobileBanking',
+  '/mobile-banking/bkash-guide': 'page.bkashGuide',
   '/branding': 'page.branding',
   '/settings': 'page.settings',
 };

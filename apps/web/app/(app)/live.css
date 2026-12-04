@@ -2053,3 +2053,291 @@ html[data-theme='dark'] .bulk-progress-note {
 html[data-theme='dark'] .bulk-progress-note span {
   color: #cbd5e1;
 }
+
+/* ------------------------------------------------ bKash API / webhook */
+
+.bkash-api-card {
+  border-color: rgba(226, 19, 110, 0.2);
+}
+
+.bkash-api-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.bkash-api-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.bkash-api-title h3 {
+  margin: 0;
+}
+
+.bkash-api-head p {
+  margin: 4px 0 0;
+  color: var(--d-muted);
+  font-size: 0.68rem;
+}
+
+.bkash-guide-link {
+  flex: none;
+}
+
+.bkash-api-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 14px;
+}
+
+.bkash-secret-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bkash-secret-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.bkash-eye-btn {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border: 1px solid var(--d-line);
+  border-radius: 10px;
+  background: #f8fafc;
+  color: var(--d-muted);
+}
+
+.bkash-saved-note {
+  display: block;
+  margin-top: 4px;
+  color: #0e9f6e;
+  font-size: 0.6rem;
+}
+
+.bkash-enabled-row {
+  margin-top: 12px;
+}
+
+.bkash-webhook-block {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+  padding: 14px;
+  border: 1px solid var(--d-line);
+  border-radius: 14px;
+  background: #f8fafc;
+}
+
+.bkash-webhook-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.bkash-webhook-head h4 {
+  margin: 0;
+  font-size: 0.8rem;
+}
+
+.bkash-webhook-head p {
+  margin: 3px 0 0;
+  color: var(--d-muted);
+  font-size: 0.66rem;
+}
+
+.bkash-copy-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.bkash-copy-row input {
+  flex: 1;
+  min-width: 0;
+  font-family: ui-monospace, 'Cascadia Code', monospace;
+  font-size: 0.66rem;
+}
+
+.bkash-copy-row .demo-btn {
+  flex: none;
+}
+
+.bkash-security-note {
+  margin-top: 12px;
+}
+
+@media (max-width: 760px) {
+  .bkash-api-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .bkash-api-head {
+    flex-direction: column;
+  }
+
+  .bkash-guide-link {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .bkash-copy-row {
+    flex-wrap: wrap;
+  }
+
+  .bkash-copy-row .demo-btn {
+    width: 100%;
+    justify-content: center;
+  }
+}
+
+html[data-theme='dark'] .bkash-webhook-block {
+  background: var(--d-card);
+  border-color: var(--d-line);
+}
+
+html[data-theme='dark'] .bkash-eye-btn {
+  background: #0f172a;
+  border-color: var(--d-line);
+  color: var(--d-text);
+}
+
+/* ------------------------------------------------ bKash setup guide */
+
+.bkash-guide-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.bkash-guide-steps {
+  display: grid;
+  gap: 12px;
+}
+
+.bkash-guide-step {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--d-line);
+  border-radius: 14px;
+  background: #fff;
+}
+
+.bkash-guide-step-num {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: #fde7f0;
+  color: #be185d;
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+
+.bkash-guide-step h4 {
+  margin: 0 0 4px;
+  font-size: 0.78rem;
+}
+
+.bkash-guide-step p,
+.bkash-guide-step li {
+  color: var(--d-muted);
+  font-size: 0.7rem;
+  line-height: 1.55;
+}
+
+.bkash-guide-step ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+.bkash-guide-step code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: #f1f5f9;
+  color: #be185d;
+  font-size: 0.64rem;
+  word-break: break-all;
+}
+
+.bkash-guide-callout {
+  padding: 12px 14px;
+  border: 1px solid rgba(245, 158, 11, 0.3);
+  border-radius: 12px;
+  background: #fff7e6;
+  color: #92400e;
+  font-size: 0.7rem;
+  line-height: 1.5;
+}
+
+.bkash-guide-url {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.bkash-guide-url input {
+  flex: 1;
+  min-width: 0;
+  font-family: ui-monospace, 'Cascadia Code', monospace;
+  font-size: 0.65rem;
+}
+
+@media (max-width: 640px) {
+  .bkash-guide-step {
+    grid-template-columns: 1fr;
+  }
+
+  .bkash-guide-url {
+    flex-wrap: wrap;
+  }
+
+  .bkash-guide-url .demo-btn {
+    width: 100%;
+    justify-content: center;
+  }
+}
+
+html[data-theme='dark'] .bkash-guide-step {
+  background: var(--d-card);
+  border-color: var(--d-line);
+}
+
+html[data-theme='dark'] .bkash-guide-step code {
+  background: #0f172a;
+  color: #f9a8d4;
+}
+
+html[data-theme='dark'] .bkash-guide-callout {
+  background: #3a2a0a;
+  border-color: rgba(245, 158, 11, 0.3);
+  color: #fbbf24;
+}
+
+@media (max-width: 980px) {
+  .mobile-banking-section,
+  .mobile-banking-section.equal {
+    grid-template-columns: 1fr;
+  }
+}
+
+.bkash-back-icon {
+  transform: rotate(180deg);
+}

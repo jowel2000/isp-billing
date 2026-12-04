@@ -8,6 +8,7 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 import type { AuthUser } from '../auth/types/auth-user';
 import { ExecutionModeService } from '../upstream/execution-mode.service';
 import { UpdateAutoRechargeDto } from './dto/update-auto-recharge.dto';
+import { UpdateBkashSettingsDto } from './dto/update-bkash-settings.dto';
 import { UpdateExecutionModeDto } from './dto/update-execution-mode.dto';
 import { UpdatePaymentDto } from './dto/update-payment.dto';
 import { UpdateSmsDto } from './dto/update-sms.dto';
@@ -62,6 +63,21 @@ export class SettingsController {
   @RequirePermissions('settings.payment')
   updatePayment(@CurrentUser() user: AuthUser, @Body() dto: UpdatePaymentDto) {
     return this.settingsService.updatePayment(user, dto);
+  }
+
+  @Get('bkash')
+  @RequirePermissions('settings.payment')
+  getBkash(@CurrentUser() user: AuthUser) {
+    return this.settingsService.getBkash(user.tenantId);
+  }
+
+  @Put('bkash')
+  @RequirePermissions('settings.payment')
+  updateBkash(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: UpdateBkashSettingsDto,
+  ) {
+    return this.settingsService.updateBkash(user, dto);
   }
 
   @Get('sms')

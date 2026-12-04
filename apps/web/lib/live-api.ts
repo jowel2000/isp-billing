@@ -1254,6 +1254,35 @@ export interface PaymentSettings {
   updatedAt?: string;
 }
 
+export interface BkashSettings {
+  id: string | null;
+  apiBaseUrl: string;
+  environment: 'sandbox' | 'live';
+  enabled: boolean;
+  hasAppKey: boolean;
+  hasAppSecret: boolean;
+  hasUsername: boolean;
+  hasPassword: boolean;
+  webhookUrl: string;
+  hasWebhookSecret: boolean;
+  webhookSecretHint: string | null;
+  webhookEnabled: boolean;
+  webhookStatus: 'configured' | 'not_configured';
+  updatedAt?: string | null;
+}
+
+export interface BkashSettingsPayload {
+  apiBaseUrl: string;
+  environment: 'sandbox' | 'live';
+  enabled: boolean;
+  appKey?: string;
+  appSecret?: string;
+  username?: string;
+  password?: string;
+  webhookSecret?: string;
+  webhookEnabled: boolean;
+}
+
 export interface SmsSettings {
   id: string;
   provider: string;
@@ -1311,6 +1340,17 @@ export function getPaymentSettings() {
 
 export function updatePaymentSettings(payload: Record<string, unknown>) {
   return liveFetch<PaymentSettings>('/settings/payment', {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getBkashSettings() {
+  return liveFetch<BkashSettings>('/settings/bkash');
+}
+
+export function updateBkashSettings(payload: BkashSettingsPayload) {
+  return liveFetch<BkashSettings>('/settings/bkash', {
     method: 'PUT',
     body: JSON.stringify(payload),
   });
