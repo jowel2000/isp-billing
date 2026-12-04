@@ -16,6 +16,7 @@ const STORAGE_KEY = 'isp_language';
 const dictionary: Record<string, { bn: string; en: string }> = {
   'nav.dashboard': { bn: 'ড্যাশবোর্ড', en: 'Dashboard' },
   'nav.clients': { bn: 'ক্লায়েন্ট', en: 'Clients' },
+  'nav.bulkRecharge': { bn: 'বাল্ক রিচার্জ', en: 'Bulk Recharge' },
   'nav.packageChanges': { bn: 'প্যাকেজ পরিবর্তন', en: 'Package Changes' },
   'nav.tickets': { bn: 'সাপোর্ট টিকিট', en: 'Support Tickets' },
   'nav.payments': { bn: 'পেমেন্ট', en: 'Payments' },
@@ -35,6 +36,7 @@ const dictionary: Record<string, { bn: string; en: string }> = {
   'nav.settings': { bn: 'সেটিংস', en: 'Settings' },
   'page.dashboard': { bn: 'ড্যাশবোর্ড', en: 'Dashboard' },
   'page.clients': { bn: 'ক্লায়েন্ট', en: 'Clients' },
+  'page.bulkRecharge': { bn: 'বাল্ক রিচার্জ', en: 'Bulk Recharge' },
   'page.payments': { bn: 'পেমেন্ট', en: 'Payments' },
   'page.invoices': { bn: 'ইনভয়েস', en: 'Invoices' },
   'page.rechargeHistory': { bn: 'রিচার্জ হিস্ট্রি', en: 'Recharge History' },

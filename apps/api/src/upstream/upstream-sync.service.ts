@@ -2327,6 +2327,45 @@ export class UpstreamSyncService implements OnModuleInit {
    * upstream issue. This never creates a new payment/ledger entry and never
    * runs the worker inline (avoiding double processing with the scheduler).
    */
+  /**
+   * Executes the panel's own Bulk Recharge endpoint with exact custom days.
+   * Requires an active upstream session; use the topbar Refresh flow first if
+   * the panel asks for OTP.
+   */
+  async bulkRecharge(
+    tenantId: string,
+    items: Array<{ uuid: string; days: number }>,
+  ): Promise<{ success: boolean; message: string }> {
+    const { username, password } = this.credentials;
+    if (!username || !password) {
+      throw new BadRequestException('TRIANGLE credentials not configured');
+    }
+    if (!items.length) throw new BadRequestException('No clients selected');
+
+    const client = this.newClient();
+    client.restoreCredentials(username, password);
+    const activated = await this.activateLatestSession(tenantId, client);
+    if (!activated) {
+      throw new BadRequestException(
+        'Upstream session নেই বা expired। Topbar Refresh দিয়ে OTP complete করে আবার Bulk Recharge করুন।',
+      );
+    }
+
+    const response = await client.bulkRecharge(items);
+    const record =
+      response && typeof response === 'object'
+        ? (response as Record<string, any>)
+        : null;
+    const success = record?.success !== false;
+    const message = String(
+      record?.message ??
+        record?.payload?.message ??
+        (success ? 'Bulk recharge completed' : 'Bulk recharge failed'),
+    );
+    if (!success) throw new BadRequestException(message);
+    return { success, message };
+  }
+
   async retryRechargeJob(actor: AuthUser, jobId: string) {
     const job = await this.prisma.rechargeJob.findFirst({
       where: { id: jobId, tenantId: actor.tenantId },

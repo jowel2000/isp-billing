@@ -202,12 +202,34 @@ export class PaymentsService {
       where: { id },
     });
 
+    const paymentAmount = Number(payment.amount);
+    // Existing dues are settled first. Only the remainder is available for a
+    // recharge, so a client cannot get a fresh recharge while an old bulk
+    // recharge bill is still unpaid.
+    const allocation = await this.applyDueFirst(
+      actor.tenantId,
+      payment.clientId,
+      paymentAmount,
+      payment.invoiceId,
+    );
+    const rechargeAmountPaisa = allocation.remainingPaisa;
+
     let invoice: any = null;
-    if (payment.invoiceId) {
-      invoice = await this.invoicesService.applyPayment(
-        payment.invoiceId,
-        Number(payment.amount),
-      );
+    if (allocation.applied.length) {
+      invoice = await this.prisma.invoice.findUnique({
+        where: { id: allocation.applied[0].invoiceId },
+      });
+      if (!payment.invoiceId && invoice) {
+        await this.prisma.payment.update({
+          where: { id: payment.id },
+          data: { invoiceId: invoice.id },
+        });
+        updated.invoiceId = invoice.id;
+      }
+    } else if (payment.invoiceId) {
+      invoice = await this.prisma.invoice.findUnique({
+        where: { id: payment.invoiceId },
+      });
     }
 
     await this.postLedger(
@@ -215,7 +237,7 @@ export class PaymentsService {
       payment.id,
       '1000',
       '4000',
-      Number(payment.amount),
+      paymentAmount,
       'payment',
       payment.id,
       payment.clientId,
@@ -229,65 +251,81 @@ export class PaymentsService {
     );
     const dailyRate = monthlyBill > 0 ? Math.ceil(monthlyBill / 30) : 0;
     const days =
-      dailyRate > 0 ? Math.ceil(Number(payment.amount) / dailyRate) : null;
+      dailyRate > 0 && rechargeAmountPaisa > 0
+        ? Math.ceil(rechargeAmountPaisa / dailyRate)
+        : null;
     const upstreamCost =
       packageInfo && days
         ? Math.ceil((Number(packageInfo.upstreamPrice) / 30) * days)
         : 0;
 
     let rechargeJob: any = null;
-    const autoRecharge = await this.isAutoRechargeEnabled(actor.tenantId);
-    // Explicit SMS reference / manual match queues the job itself; the
-    // SMS-specific kill switch is checked by the webhook before setting
-    // forceQueue. Other payments still follow the global + client flags.
-    const shouldAuto =
-      Boolean(options.forceQueue) ||
-      (autoRecharge && Boolean(payment.client.billingProfile?.autoRecharge));
+    if (rechargeAmountPaisa > 0) {
+      const autoRecharge = await this.isAutoRechargeEnabled(actor.tenantId);
+      // Explicit SMS reference / manual match queues the job itself; the
+      // SMS-specific kill switch is checked by the webhook before setting
+      // forceQueue. Other payments still follow the global + client flags.
+      const shouldAuto =
+        Boolean(options.forceQueue) ||
+        (autoRecharge && Boolean(payment.client.billingProfile?.autoRecharge));
 
-    // Always keep a job row. When the monthly bill is missing, the row is the
-    // visible note in Recharge History (Manual tab) and is resumed later.
-    rechargeJob = await this.prisma.rechargeJob.upsert({
-      where: { idempotencyKey: `recharge:${payment.id}` },
-      update: {},
-      create: {
-        tenantId: actor.tenantId,
-        clientId: payment.clientId,
-        invoiceId: payment.invoiceId,
-        paymentId: payment.id,
-        packageId: packageInfo?.id,
-        amount: payment.amount,
-        durationDays: days,
-        upstreamCostPaisa: upstreamCost,
-        status: days ? (shouldAuto ? 'queued' : 'needs_manual') : 'needs_manual',
-        lastError: days ? null : MONTHLY_BILL_NOT_SET,
-        idempotencyKey: `recharge:${payment.id}`,
-      },
-    });
-
-    // A reference-matched or manually matched SMS is an explicit intent to
-    // recharge. Promote a previously parked job once the global auto-recharge
-    // switch is on.
-    if (
-      days &&
-      rechargeJob &&
-      options.forceQueue &&
-      rechargeJob.status === 'needs_manual'
-    ) {
-      rechargeJob = await this.prisma.rechargeJob.update({
-        where: { id: rechargeJob.id },
-        data: { status: 'queued', lastError: null },
+      // Keep a job row for the recharge portion. When the monthly bill is
+      // missing, the row is the visible note in Recharge History and is
+      // resumed later.
+      rechargeJob = await this.prisma.rechargeJob.upsert({
+        where: { idempotencyKey: `recharge:${payment.id}` },
+        update: {},
+        create: {
+          tenantId: actor.tenantId,
+          clientId: payment.clientId,
+          invoiceId: allocation.applied.length ? null : payment.invoiceId,
+          paymentId: payment.id,
+          packageId: packageInfo?.id,
+          amount: BigInt(rechargeAmountPaisa),
+          durationDays: days,
+          upstreamCostPaisa: upstreamCost,
+          status: days
+            ? shouldAuto
+              ? 'queued'
+              : 'needs_manual'
+            : 'needs_manual',
+          lastError: days ? null : MONTHLY_BILL_NOT_SET,
+          idempotencyKey: `recharge:${payment.id}`,
+        },
       });
+
+      // A reference-matched or manually matched SMS is an explicit intent to
+      // recharge. Promote a previously parked job once the global
+      // auto-recharge switch is on.
+      if (
+        days &&
+        rechargeJob &&
+        options.forceQueue &&
+        rechargeJob.status === 'needs_manual'
+      ) {
+        rechargeJob = await this.prisma.rechargeJob.update({
+          where: { id: rechargeJob.id },
+          data: { status: 'queued', lastError: null },
+        });
+      }
     }
 
-    // SMS/bKash payments usually have no monthly invoice. Create a paid
-    // receipt invoice so the operator can print it immediately after the
-    // recharge is queued. Failure here must not undo a verified payment.
-    if (!payment.invoiceId && rechargeJob && payment.channel === 'sms' && days) {
+    // SMS/bKash payments that are fully used for a recharge get a paid
+    // receipt. If part of the money settled an existing due invoice, that
+    // invoice is the receipt and no second receipt is created.
+    if (
+      rechargeAmountPaisa > 0 &&
+      allocation.applied.length === 0 &&
+      !payment.invoiceId &&
+      rechargeJob &&
+      payment.channel === 'sms' &&
+      days
+    ) {
       try {
         invoice = await this.invoicesService.createRechargeReceipt({
           actor,
           clientId: payment.clientId,
-          amountPaisa: Number(payment.amount),
+          amountPaisa: rechargeAmountPaisa,
           durationDays: days,
           packageName: packageInfo?.name ?? null,
           provider: payment.provider || payment.method,
@@ -309,13 +347,70 @@ export class PaymentsService {
     }
 
     await this.audit(actor, 'payment.verify', id, {
-      amount: Number(payment.amount),
+      amount: paymentAmount,
+      dueAppliedPaisa: paymentAmount - rechargeAmountPaisa,
+      rechargeAmountPaisa,
       rechargeQueued: rechargeJob?.status === 'queued',
       rechargeDays: days,
       rechargePendingBilling: rechargeJob?.status === 'needs_manual' && !days,
     });
 
-    return { payment: updated, invoice, rechargeJob };
+    return {
+      payment: updated,
+      invoice,
+      rechargeJob,
+      dueAppliedPaisa: paymentAmount - rechargeAmountPaisa,
+      rechargeAmountPaisa,
+    };
+  }
+
+  /**
+   * Applies a received amount to outstanding invoices oldest-first. The
+   * remainder is the only money available for a new recharge.
+   */
+  private async applyDueFirst(
+    tenantId: string,
+    clientId: string,
+    amountPaisa: number,
+    preferredInvoiceId?: string | null,
+  ) {
+    let remainingPaisa = Math.max(0, Math.floor(amountPaisa));
+    const applied: Array<{ invoiceId: string; amountPaisa: number }> = [];
+    if (remainingPaisa <= 0) return { remainingPaisa, applied };
+
+    const dueInvoices = await this.prisma.invoice.findMany({
+      where: {
+        tenantId,
+        clientId,
+        dueAmount: { gt: 0 },
+        status: { in: ['due', 'partial', 'overdue', 'unpaid'] },
+      },
+      orderBy: [{ issueDate: 'asc' }, { createdAt: 'asc' }],
+      select: { id: true, dueAmount: true },
+    });
+
+    const ordered = preferredInvoiceId
+      ? [
+          ...dueInvoices.filter(
+            (invoice) => invoice.id === preferredInvoiceId,
+          ),
+          ...dueInvoices.filter(
+            (invoice) => invoice.id !== preferredInvoiceId,
+          ),
+        ]
+      : dueInvoices;
+
+    for (const invoice of ordered) {
+      if (remainingPaisa <= 0) break;
+      const due = Number(invoice.dueAmount);
+      if (due <= 0) continue;
+      const apply = Math.min(due, remainingPaisa);
+      await this.invoicesService.applyPayment(invoice.id, apply);
+      applied.push({ invoiceId: invoice.id, amountPaisa: apply });
+      remainingPaisa -= apply;
+    }
+
+    return { remainingPaisa, applied };
   }
 
   /**
@@ -890,43 +985,13 @@ export class PaymentsService {
 
     if (!client) return parkForReview('REFERENCE_NOT_FOUND');
 
-    // 3) Days from the software billing rules.
-    const pkg = client.subscriptions[0]?.package;
-    const monthly = Number(
-      client.billingProfile?.monthlyAmountOverride ?? pkg?.localPrice ?? 0,
-    );
-    const dailyRate = monthly > 0 ? Math.ceil(monthly / 30) : 0;
-    if (dailyRate <= 0) return parkForReview('NO_BILLING_PROFILE', { clientId: client.id });
-
-    const days = Math.ceil(dto.amountPaisa / dailyRate);
-    if (!Number.isFinite(days) || days < 1) {
-      return parkForReview('BELOW_ONE_DAY', { clientId: client.id, dailyRate });
-    }
-    const MAX_DAYS = 365;
-    if (days > MAX_DAYS) {
-      return parkForReview('DAYS_OVER_LIMIT', { clientId: client.id, days });
-    }
-
-    const upstreamCost = pkg
-      ? Math.ceil((Number(pkg.upstreamPrice) / 30) * days)
-      : 0;
-
-    const invoice = await this.prisma.invoice.findFirst({
-      where: {
-        tenantId: actor.tenantId,
-        clientId: client.id,
-        status: { in: ['unpaid', 'partial'] },
-      },
-      orderBy: { issueDate: 'desc' },
-      select: { id: true },
-    });
-
-    // 4) Verified payment + queued recharge job (unique per payment).
+    // 3) Verified payment first; existing dues are settled before any
+    // remainder is treated as a recharge.
     const payment = await this.prisma.payment.create({
       data: {
         tenantId: actor.tenantId,
         clientId: client.id,
-        invoiceId: invoice?.id ?? null,
+        invoiceId: null,
         method: 'manual',
         provider: 'manual',
         accountType: 'merchant',
@@ -941,14 +1006,138 @@ export class PaymentsService {
       },
     });
 
+    const allocation = await this.applyDueFirst(
+      actor.tenantId,
+      client.id,
+      dto.amountPaisa,
+      null,
+    );
+    const rechargeAmountPaisa = allocation.remainingPaisa;
+
+    let linkedInvoice: any = null;
+    if (allocation.applied.length) {
+      linkedInvoice = await this.prisma.invoice.findUnique({
+        where: { id: allocation.applied[0].invoiceId },
+      });
+      if (linkedInvoice) {
+        await this.prisma.payment.update({
+          where: { id: payment.id },
+          data: { invoiceId: linkedInvoice.id },
+        });
+        payment.invoiceId = linkedInvoice.id;
+      }
+    }
+
+    await this.postLedger(
+      actor.tenantId,
+      payment.id,
+      '1000',
+      '4000',
+      dto.amountPaisa,
+      'payment',
+      payment.id,
+      client.id,
+    );
+
+    if (rechargeAmountPaisa <= 0) {
+      await this.audit(actor, 'payment.reference_recharge.due_applied', payment.id, {
+        referenceCode,
+        amountPaisa: dto.amountPaisa,
+        dueAppliedPaisa: dto.amountPaisa,
+        invoiceId: linkedInvoice?.id ?? null,
+      });
+      return {
+        status: 'due_applied' as const,
+        mode,
+        paymentId: payment.id,
+        clientId: client.id,
+        invoiceId: linkedInvoice?.id ?? null,
+        invoiceNumber: linkedInvoice?.number ?? null,
+        days: 0,
+        amountPaisa: 0,
+        dueAppliedPaisa: dto.amountPaisa,
+      };
+    }
+
+    // 4) Days from the remaining balance only.
+    const pkg = client.subscriptions[0]?.package;
+    const monthly = Number(
+      client.billingProfile?.monthlyAmountOverride ?? pkg?.localPrice ?? 0,
+    );
+    const dailyRate = monthly > 0 ? Math.ceil(monthly / 30) : 0;
+
+    if (dailyRate <= 0) {
+      const job = await this.prisma.rechargeJob.create({
+        data: {
+          tenantId: actor.tenantId,
+          clientId: client.id,
+          paymentId: payment.id,
+          packageId: pkg?.id,
+          amount: BigInt(rechargeAmountPaisa),
+          durationDays: null,
+          upstreamCostPaisa: 0,
+          status: 'needs_manual',
+          lastError: MONTHLY_BILL_NOT_SET,
+          idempotencyKey: `recharge:${payment.id}`,
+        },
+      });
+      return {
+        status: 'pending_review' as const,
+        reason: 'NO_BILLING_PROFILE',
+        mode,
+        paymentId: payment.id,
+        rechargeJobId: job.id,
+        clientId: client.id,
+        days: 0,
+        amountPaisa: rechargeAmountPaisa,
+        dueAppliedPaisa: dto.amountPaisa - rechargeAmountPaisa,
+      };
+    }
+
+    const days = Math.ceil(rechargeAmountPaisa / dailyRate);
+    const MAX_DAYS = 365;
+    if (!Number.isFinite(days) || days < 1 || days > MAX_DAYS) {
+      await this.prisma.reconciliationIssue
+        .create({
+          data: {
+            tenantId: actor.tenantId,
+            type: days > MAX_DAYS ? 'DAYS_OVER_LIMIT' : 'BELOW_ONE_DAY',
+            refType: 'payment',
+            refId: payment.id,
+            status: 'open',
+            details: JSON.stringify({
+              clientId: client.id,
+              amountPaisa: rechargeAmountPaisa,
+              dailyRate,
+              days,
+            }),
+          },
+        })
+        .catch(() => undefined);
+      return {
+        status: 'pending_review' as const,
+        reason: days > MAX_DAYS ? 'DAYS_OVER_LIMIT' : 'BELOW_ONE_DAY',
+        mode,
+        paymentId: payment.id,
+        clientId: client.id,
+        days: 0,
+        amountPaisa: rechargeAmountPaisa,
+        dueAppliedPaisa: dto.amountPaisa - rechargeAmountPaisa,
+      };
+    }
+
+    const upstreamCost = pkg
+      ? Math.ceil((Number(pkg.upstreamPrice) / 30) * days)
+      : 0;
+
     const rechargeJob = await this.prisma.rechargeJob.create({
       data: {
         tenantId: actor.tenantId,
         clientId: client.id,
-        invoiceId: invoice?.id ?? null,
+        invoiceId: null,
         paymentId: payment.id,
         packageId: pkg?.id,
-        amount: BigInt(dto.amountPaisa),
+        amount: BigInt(rechargeAmountPaisa),
         durationDays: days,
         upstreamCostPaisa: BigInt(upstreamCost),
         status: 'queued',
@@ -959,6 +1148,8 @@ export class PaymentsService {
     await this.audit(actor, 'payment.reference_recharge.queued', payment.id, {
       referenceCode,
       amountPaisa: dto.amountPaisa,
+      dueAppliedPaisa: dto.amountPaisa - rechargeAmountPaisa,
+      rechargeAmountPaisa,
       days,
       mode,
     });
@@ -971,7 +1162,9 @@ export class PaymentsService {
       clientId: client.id,
       username: client.pppoeUsername ?? client.name,
       days,
-      amountPaisa: dto.amountPaisa,
+      amountPaisa: rechargeAmountPaisa,
+      dueAppliedPaisa: dto.amountPaisa - rechargeAmountPaisa,
+      invoiceId: linkedInvoice?.id ?? null,
     };
   }
 

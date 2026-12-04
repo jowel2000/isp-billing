@@ -6,6 +6,8 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import type { AuthUser } from '../auth/types/auth-user';
+import { BulkRechargeService } from './bulk-recharge.service';
+import { BulkRechargeDto } from './dto/bulk-recharge.dto';
 import { UpstreamBalanceService } from './upstream-balance.service';
 import { UpstreamService } from './upstream.service';
 import { UpstreamSyncService } from './upstream-sync.service';
@@ -17,6 +19,7 @@ export class UpstreamController {
     private readonly upstreamService: UpstreamService,
     private readonly syncService: UpstreamSyncService,
     private readonly balanceService: UpstreamBalanceService,
+    private readonly bulkRechargeService: BulkRechargeService,
   ) {}
 
   @Get('status')
@@ -75,6 +78,19 @@ export class UpstreamController {
   @RequireRoles('super_admin', 'admin', 'staff')
   refresh(@CurrentUser() user: AuthUser) {
     return this.syncService.sync(user.tenantId, {}, { trigger: 'manual', userId: user.id });
+  }
+
+  /**
+   * Bulk recharge selected clients through the panel's own Bulk Recharge
+   * endpoint with exact custom days. If unpaid, a due invoice is created.
+   */
+  @Post('bulk-recharge')
+  @RequirePermissions('clients.recharge')
+  bulkRecharge(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: BulkRechargeDto,
+  ) {
+    return this.bulkRechargeService.submit(user, dto);
   }
 
   /** Re-queue a failed recharge job after the operator fixes the upstream issue. */

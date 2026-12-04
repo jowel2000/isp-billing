@@ -258,6 +258,31 @@ export class TriangleClient {
     });
   }
 
+  /**
+   * POST /api/v1/clients/bulk-recharge
+   * The panel accepts exact custom days per client. This is the same endpoint
+   * used by the panel's own Bulk Recharge page.
+   */
+  async bulkRecharge(
+    items: Array<{ uuid: string; days: number }>,
+  ): Promise<unknown> {
+    const { data, status, text } = await this.request(
+      '/api/v1/clients/bulk-recharge',
+      {
+        method: 'POST',
+        body: JSON.stringify({ bulk_recharge: items }),
+      },
+    );
+    if (status >= 400) {
+      throw new TriangleApiError(
+        `Upstream bulk recharge failed (${status})`,
+        status,
+        data ?? text,
+      );
+    }
+    return data ?? text;
+  }
+
   private buildOtpPayload(code: string): Record<string, unknown> {
     return {
       username: this.username,

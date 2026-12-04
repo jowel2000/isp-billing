@@ -18,6 +18,7 @@ export interface ApiClient {
   ipAddress?: string | null;
   hasPppoePassword: boolean;
   hasNid: boolean;
+  hasUpstreamUuid?: boolean;
   duePaisa: number;
   area?: { id: string; name: string } | null;
   billingProfile?: {
@@ -1055,6 +1056,43 @@ export function retryRechargeJob(id: string) {
     };
   }>(`/upstream/recharge-jobs/${encodeURIComponent(id)}/retry`, {
     method: 'POST',
+  });
+}
+
+export interface BulkRechargeCreated {
+  clientId: string;
+  clientName: string;
+  invoiceId: string;
+  invoiceNumber: string;
+  jobId: string;
+  amountPaisa: number;
+}
+
+export interface BulkRechargeResult {
+  success: boolean;
+  message: string;
+  total: number;
+  dueAddedPaisa: number;
+  created: BulkRechargeCreated[];
+  errors: Array<{
+    clientId: string;
+    clientName: string;
+    message: string;
+  }>;
+}
+
+export type BulkRechargeDays = 1 | 3 | 7 | 10;
+
+export function submitBulkRecharge(payload: {
+  clientIds: string[];
+  days: BulkRechargeDays;
+  status?: string;
+  areaIds?: string[];
+  requestId: string;
+}) {
+  return liveFetch<BulkRechargeResult>('/upstream/bulk-recharge', {
+    method: 'POST',
+    body: JSON.stringify(payload),
   });
 }
 

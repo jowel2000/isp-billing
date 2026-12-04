@@ -232,7 +232,7 @@
 .demo-topbar {
   position: sticky;
   top: 0;
-  z-index: 30;
+  z-index: 40;
   min-height: 76px;
   display: flex;
   align-items: center;
@@ -1743,9 +1743,8 @@ html[data-theme='dark'] .demo-avatar-sm {
 
 .sync-status-bar {
   grid-column: 1 / -1;
-  position: sticky;
-  top: 0;
-  z-index: 70;
+  position: relative;
+  z-index: 10;
   display: flex;
   align-items: center;
   gap: 10px;

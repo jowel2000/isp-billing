@@ -55,6 +55,12 @@ const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
       },
       { href: '/clients', label: 'nav.clients', icon: 'users' },
       {
+        href: '/bulk-recharge',
+        label: 'nav.bulkRecharge',
+        icon: 'wallet',
+        permission: 'clients.recharge',
+      },
+      {
         href: '/package-changes',
         label: 'nav.packageChanges',
         icon: 'package',
@@ -126,6 +132,7 @@ const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
 const PAGE_TITLES: Record<string, string> = {
   '/dashboard': 'page.dashboard',
   '/clients': 'page.clients',
+  '/bulk-recharge': 'page.bulkRecharge',
   '/payments': 'page.payments',
   '/invoices': 'page.invoices',
   '/recharge-history': 'page.rechargeHistory',

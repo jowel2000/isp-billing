@@ -549,6 +549,7 @@ export class ClientsService {
     const safe = { ...client };
     const hasPppoePassword = Boolean(safe.pppoePasswordEnc);
     const hasNid = Boolean(safe.nidNumberEnc);
+    const hasUpstreamUuid = Boolean(safe.upstreamUuid);
     const effectiveStatus = this.effectiveStatus(safe);
     delete safe.pppoePasswordEnc;
     delete safe.nidNumberEnc;
@@ -556,6 +557,7 @@ export class ClientsService {
       ...safe,
       hasPppoePassword,
       hasNid,
+      hasUpstreamUuid,
       duePaisa,
       effectiveStatus,
     };

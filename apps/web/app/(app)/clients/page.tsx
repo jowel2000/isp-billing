@@ -625,6 +625,7 @@ export default function LiveClientsPage() {
                   <tr>
                     <th>Client</th>
                     <th>Reference</th>
+                    <th>User Name</th>
                     <th>Area</th>
                     <th>Package</th>
                     <th>Status</th>
@@ -667,6 +668,9 @@ export default function LiveClientsPage() {
                         </td>
                         <td className="mono" data-no-translate>
                           {client.paymentCode ?? '—'}
+                        </td>
+                        <td className="mono" data-no-translate>
+                          {client.pppoeUsername ?? '—'}
                         </td>
                         <td>{client.area?.name ?? '—'}</td>
                         <td>{subscription?.package?.name ?? '—'}</td>
