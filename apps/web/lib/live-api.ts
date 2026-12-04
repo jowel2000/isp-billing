@@ -1083,6 +1083,18 @@ export interface BulkRechargeResult {
 
 export type BulkRechargeDays = 1 | 3 | 7 | 10;
 
+export interface BulkRechargeJobView {
+  jobId: string;
+  status: 'pending' | 'running' | 'submitting' | 'completed' | 'failed' | string;
+  message: string;
+  result: BulkRechargeResult | null;
+  error: string | null;
+  attempts: number;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
 export function submitBulkRecharge(payload: {
   clientIds: string[];
   days: BulkRechargeDays;
@@ -1090,10 +1102,20 @@ export function submitBulkRecharge(payload: {
   areaIds?: string[];
   requestId: string;
 }) {
-  return liveFetch<BulkRechargeResult>('/upstream/bulk-recharge', {
+  return liveFetch<{
+    jobId: string;
+    status: string;
+    message: string;
+  }>('/upstream/bulk-recharge', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
+}
+
+export function getBulkRechargeStatus(jobId: string) {
+  return liveFetch<BulkRechargeJobView>(
+    `/upstream/bulk-recharge/${encodeURIComponent(jobId)}`,
+  );
 }
 
 export function getLedgerHistory(params: {

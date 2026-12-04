@@ -1,12 +1,13 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '@/components/icon';
 import { useLiveAuth } from '@/lib/live-auth';
 import {
   displayStatus,
   formatPaisa,
   getAreas,
+  getBulkRechargeStatus,
   getClients,
   statusTone,
   submitBulkRecharge,
@@ -61,6 +62,9 @@ export default function BulkRechargePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [jobId, setJobId] = useState<string | null>(null);
+  const [progress, setProgress] = useState('');
+  const requestIdRef = useRef<string | null>(null);
   const [result, setResult] = useState<BulkRechargeResult | null>(null);
   const [toast, setToast] = useState<{ message: string; error?: boolean } | null>(
     null,
@@ -104,6 +108,71 @@ export default function BulkRechargePage() {
   useEffect(() => {
     loadClients();
   }, [loadClients]);
+
+  useEffect(() => {
+    if (!jobId) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const poll = async () => {
+      try {
+        const status = await getBulkRechargeStatus(jobId);
+        if (!active) return;
+        setProgress(status.message);
+        if (status.status === 'completed') {
+          const next = status.result;
+          setResult(next);
+          setSubmitting(false);
+          setJobId(null);
+          setSelectedIds([]);
+          requestIdRef.current = null;
+          if (next) {
+            setToast({
+              message: `${next.created.length}টি recharge সম্পন্ন — ৳${(
+                next.dueAddedPaisa / 100
+              ).toFixed(2)} due যোগ হয়েছে।`,
+            });
+          } else {
+            setToast({ message: 'Bulk recharge সম্পন্ন হয়েছে।' });
+          }
+          await loadClients();
+          return;
+        }
+        if (status.status === 'failed') {
+          setToast({
+            message:
+              status.error ??
+              status.message ??
+              'Bulk recharge সম্পন্ন করা যায়নি',
+            error: true,
+          });
+          setSubmitting(false);
+          setJobId(null);
+          requestIdRef.current = null;
+          return;
+        }
+        timer = setTimeout(poll, 2000);
+      } catch (err) {
+        if (!active) return;
+        setToast({
+          message:
+            err instanceof Error
+              ? err.message
+              : 'Bulk recharge status পাওয়া যায়নি',
+          error: true,
+        });
+        setSubmitting(false);
+        setJobId(null);
+        requestIdRef.current = null;
+      }
+    };
+
+    void poll();
+    return () => {
+      active = false;
+      if (timer) clearTimeout(timer);
+    };
+  }, [jobId, loadClients]);
 
   const filtered = useMemo(
     () =>
@@ -183,30 +252,34 @@ export default function BulkRechargePage() {
 
     setSubmitting(true);
     setResult(null);
-    setToast(null);
+    setJobId(null);
+    setProgress('Bulk recharge queue হচ্ছে…');
+    setToast({
+      message:
+        'Upstream session check হচ্ছে — OTP লাগলে ফোনে আসা OTP SMS forward করুন।',
+    });
     try {
+      requestIdRef.current = requestIdRef.current ?? newRequestId();
       const response = await submitBulkRecharge({
         clientIds: selectedClients.map((client) => client.id),
         days,
         status: status || 'all',
         areaIds: selectedAreaIds,
-        requestId: newRequestId(),
+        requestId: requestIdRef.current,
       });
-      setResult(response);
-      setToast({
-        message: `${response.created.length}টি recharge সম্পন্ন — ৳${(
-          response.dueAddedPaisa / 100
-        ).toFixed(2)} due যোগ হয়েছে।`,
-      });
-      setSelectedIds([]);
-      await loadClients();
+      setJobId(response.jobId);
+      setProgress(
+        response.message || 'Upstream session check/OTP pending — OTP forward করুন।',
+      );
     } catch (err) {
       setToast({
         message: err instanceof Error ? err.message : 'Bulk recharge করা যায়নি',
         error: true,
       });
-    } finally {
       setSubmitting(false);
+      setProgress('');
+      setJobId(null);
+      requestIdRef.current = null;
     }
   }
 
@@ -240,7 +313,7 @@ export default function BulkRechargePage() {
             className="demo-btn ghost"
             type="button"
             onClick={loadClients}
-            disabled={loading}
+            disabled={loading || submitting}
           >
             <Icon name="trend-up" size={15} />
             রিফ্রেশ
@@ -256,6 +329,7 @@ export default function BulkRechargePage() {
               id="bulk-status"
               className="demo-select"
               value={status}
+              disabled={submitting}
               onChange={(event) => {
                 setStatus(event.target.value);
                 setSelectedIds([]);
@@ -276,6 +350,7 @@ export default function BulkRechargePage() {
               type="button"
               onClick={() => setAreaOpen((open) => !open)}
               aria-expanded={areaOpen}
+              disabled={submitting}
             >
               <span>
                 {selectedAreaIds.length
@@ -291,6 +366,7 @@ export default function BulkRechargePage() {
                     type="checkbox"
                     checked={selectedAreaIds.length === 0}
                     onChange={() => setSelectedAreaIds([])}
+                    disabled={submitting}
                   />
                   <span>All areas</span>
                 </label>
@@ -300,6 +376,7 @@ export default function BulkRechargePage() {
                       type="checkbox"
                       checked={selectedAreaIds.includes(area.id)}
                       onChange={() => toggleArea(area.id)}
+                      disabled={submitting}
                     />
                     <span>{area.name}</span>
                   </label>
@@ -324,6 +401,7 @@ export default function BulkRechargePage() {
                   className={`bulk-duration-btn ${days === value ? 'active' : ''}`}
                   type="button"
                   onClick={() => setDays(value)}
+                  disabled={submitting}
                 >
                   <strong>{value}</strong>
                   <span>{value === 1 ? 'day' : 'days'}</span>
@@ -344,7 +422,7 @@ export default function BulkRechargePage() {
               className="demo-btn sm"
               type="button"
               onClick={toggleAll}
-              disabled={!selectable.length}
+              disabled={!selectable.length || submitting}
             >
               {allSelected ? 'Deselect all' : 'Select all'}
             </button>
@@ -363,6 +441,16 @@ export default function BulkRechargePage() {
             </button>
           </div>
         </div>
+
+        {submitting ? (
+          <div className="demo-note bulk-progress-note" role="status">
+            <strong>Upstream session:</strong> {progress}
+            <span>
+              OTP লাগলে ফোনে আসা OTP SMS forward করুন। Login শেষ হলে bulk recharge
+              automatically complete হবে—এই page থেকে যাবেন না।
+            </span>
+          </div>
+        ) : null}
 
         {loading ? (
           <div className="live-loading">
@@ -407,7 +495,7 @@ export default function BulkRechargePage() {
                           type="checkbox"
                           checked={selectedIds.includes(client.id)}
                           onChange={() => toggleClient(client.id)}
-                          disabled={!eligible}
+                          disabled={!eligible || submitting}
                           aria-label={`Select ${client.name}`}
                         />
                       </td>

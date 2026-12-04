@@ -2025,3 +2025,31 @@ html[data-theme='dark'] .bulk-result-errors {
   background: #3f1d24;
   color: #fda4af;
 }
+
+.bulk-progress-note {
+  display: grid;
+  gap: 4px;
+  margin: 10px 0;
+  padding: 12px 14px;
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  border-radius: 12px;
+  background: #fff7e6;
+  color: #92400e;
+  font-size: 0.72rem;
+}
+
+.bulk-progress-note span {
+  color: #64748b;
+  font-size: 0.66rem;
+  line-height: 1.45;
+}
+
+html[data-theme='dark'] .bulk-progress-note {
+  background: #3a2a0a;
+  border-color: rgba(245, 158, 11, 0.3);
+  color: #fbbf24;
+}
+
+html[data-theme='dark'] .bulk-progress-note span {
+  color: #cbd5e1;
+}

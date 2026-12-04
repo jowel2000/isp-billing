@@ -93,6 +93,15 @@ export class UpstreamController {
     return this.bulkRechargeService.submit(user, dto);
   }
 
+  @Get('bulk-recharge/:jobId')
+  @RequirePermissions('clients.recharge')
+  bulkRechargeStatus(
+    @CurrentUser() user: AuthUser,
+    @Param('jobId') jobId: string,
+  ) {
+    return this.bulkRechargeService.getJob(user, jobId);
+  }
+
   /** Re-queue a failed recharge job after the operator fixes the upstream issue. */
   @Post('recharge-jobs/:id/retry')
   @RequirePermissions('clients.recharge')

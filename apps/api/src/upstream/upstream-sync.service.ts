@@ -2323,18 +2323,14 @@ export class UpstreamSyncService implements OnModuleInit {
   }
 
   /**
-   * Re-queues a failed recharge job after the operator fixes the underlying
-   * upstream issue. This never creates a new payment/ledger entry and never
-   * runs the worker inline (avoiding double processing with the scheduler).
-   */
-  /**
    * Executes the panel's own Bulk Recharge endpoint with exact custom days.
-   * Requires an active upstream session; use the topbar Refresh flow first if
-   * the panel asks for OTP.
+   * If the 15-minute session is missing/expired, it starts the upstream OTP
+   * login flow and waits for the forwarded OTP before sending the bulk call.
    */
   async bulkRecharge(
     tenantId: string,
     items: Array<{ uuid: string; days: number }>,
+    onProgress?: (message: string) => Promise<void> | void,
   ): Promise<{ success: boolean; message: string }> {
     const { username, password } = this.credentials;
     if (!username || !password) {
@@ -2344,13 +2340,55 @@ export class UpstreamSyncService implements OnModuleInit {
 
     const client = this.newClient();
     client.restoreCredentials(username, password);
-    const activated = await this.activateLatestSession(tenantId, client);
-    if (!activated) {
-      throw new BadRequestException(
-        'Upstream session নেই বা expired। Topbar Refresh দিয়ে OTP complete করে আবার Bulk Recharge করুন।',
+    await onProgress?.('Upstream session check হচ্ছে…');
+
+    let activated = await this.activateLatestSession(tenantId, client);
+    let ready = Boolean(activated) || Boolean(client.getAccessToken());
+
+    if (!ready) {
+      await onProgress?.(
+        'Active session নেই — upstream OTP login শুরু হচ্ছে। OTP SMS forward করুন।',
       );
+      const mode = this.loginMode();
+      const state =
+        mode === 'browser'
+          ? await this.ensureBrowserSession(tenantId, client, null, {
+              trigger: 'manual',
+            })
+          : await this.ensureSession(tenantId, client, null, {
+              trigger: 'manual',
+            });
+
+      if (state === 'failed') {
+        throw new BadRequestException(
+          'Upstream login failed. Check the error logs.',
+        );
+      }
+
+      if (state === 'ok') {
+        ready = Boolean(client.getAccessToken());
+      }
+
+      if (!ready && mode !== 'browser' && state === 'otp_required') {
+        // HTTP login is completed asynchronously by the SMS webhook. Wait
+        // until the stored session becomes usable, then continue the same
+        // bulk recharge without asking the operator to click again.
+        const deadline = Date.now() + 5 * 60 * 1000;
+        while (!ready && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 2000));
+          activated = await this.activateLatestSession(tenantId, client);
+          ready = Boolean(activated) || Boolean(client.getAccessToken());
+        }
+      }
+
+      if (!ready) {
+        throw new BadRequestException(
+          'OTP login সম্পন্ন হয়নি। OTP forward করে আবার Bulk Recharge করুন।',
+        );
+      }
     }
 
+    await onProgress?.('Session active — bulk recharge পাঠানো হচ্ছে…');
     const response = await client.bulkRecharge(items);
     const record =
       response && typeof response === 'object'
