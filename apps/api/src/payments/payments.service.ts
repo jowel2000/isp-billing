@@ -891,16 +891,27 @@ export class PaymentsService {
   }
 
   private async findPortalClient(actor: AuthUser) {
+    const include = {
+      area: true,
+      billingProfile: true,
+      subscriptions: {
+        where: { status: 'active' },
+        orderBy: { createdAt: 'desc' },
+        take: 1,
+        include: { package: true },
+      },
+    } as const;
+
     if (actor.clientId) {
       return this.prisma.client.findFirst({
         where: { id: actor.clientId, tenantId: actor.tenantId },
-        include: { area: true, billingProfile: true },
+        include,
       });
     }
 
     return this.prisma.client.findFirst({
       where: { tenantId: actor.tenantId, mobile: actor.mobile },
-      include: { area: true, billingProfile: true },
+      include,
     });
   }
 
