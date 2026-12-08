@@ -47,6 +47,15 @@ html[data-theme='dark'] {
   box-sizing: border-box;
 }
 
+/*
+ * UI-wide readability baseline. Most app text uses rem units, so raising the
+ * root from the browser's 16px default keeps tables, forms, sidebar and
+ * topbar readable without one-off overrides on every page.
+ */
+html {
+  font-size: 18px;
+}
+
 html,
 body {
   margin: 0;

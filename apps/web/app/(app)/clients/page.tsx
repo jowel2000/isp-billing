@@ -628,6 +628,7 @@ export default function LiveClientsPage() {
                     <th>User Name</th>
                     <th>Area</th>
                     <th>Package</th>
+                    <th>Monthly Bill</th>
                     <th>Status</th>
                     <th>Due</th>
                     <th>Expiry</th>
@@ -637,6 +638,10 @@ export default function LiveClientsPage() {
                 <tbody>
                   {clients.map((client) => {
                     const subscription = client.subscriptions?.[0];
+                    const monthlyBillPaisa =
+                      client.billingProfile?.monthlyAmountOverride ??
+                      subscription?.package?.localPrice ??
+                      0;
                     return (
                       <tr key={client.id}>
                         <td>
@@ -674,6 +679,9 @@ export default function LiveClientsPage() {
                         </td>
                         <td>{client.area?.name ?? '—'}</td>
                         <td>{subscription?.package?.name ?? '—'}</td>
+                        <td className="amount">
+                          {monthlyBillPaisa > 0 ? formatPaisa(monthlyBillPaisa) : '—'}
+                        </td>
                         <td>
                           <span
                             className={`demo-badge ${statusTone(
