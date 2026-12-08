@@ -647,6 +647,42 @@ html[data-theme='dark'] .ai-global-link {
 
 /* ---- Client table additions ------------------------------------------- */
 
+/* The client list carries a lot of columns; a slightly larger type scale makes
+   names, package, reference and username easier to scan. Scoped so other
+   tables keep their original density. */
+.client-list-table th {
+  font-size: 0.66rem;
+}
+
+.client-list-table td {
+  padding: 12px 11px;
+  font-size: 0.8rem;
+}
+
+.client-list-table .mono {
+  font-size: 0.74rem;
+}
+
+.client-list-table .demo-cell-sub {
+  font-size: 0.69rem;
+}
+
+.client-list-table .client-name-button {
+  font-size: 0.83rem;
+}
+
+.client-list-table .demo-badge {
+  font-size: 0.66rem;
+}
+
+.client-list-table .demo-btn.sm {
+  font-size: 0.7rem;
+}
+
+.client-list-table .history-btn {
+  font-size: 0.64rem !important;
+}
+
 .client-name-line {
   display: flex;
   align-items: center;

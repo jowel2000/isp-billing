@@ -620,7 +620,7 @@ export default function LiveClientsPage() {
         ) : (
           <>
             <div className="demo-table-wrap">
-              <table className="demo-table">
+              <table className="demo-table client-list-table">
                 <thead>
                   <tr>
                     <th>Client</th>
