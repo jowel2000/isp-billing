@@ -27,6 +27,11 @@ import { PrismaService } from '../prisma/prisma.service';
 import { SyncStatusService } from '../sync/sync-status.service';
 import { ExecutionModeService } from './execution-mode.service';
 import { OtpWindowService } from './otp-window.service';
+import {
+  FIRST_RECHARGE_WINDOW_DAYS,
+  dhakaDateString,
+  isWithinFirstRechargeWindow,
+} from './recharge-window';
 import { UpstreamBalanceService } from './upstream-balance.service';
 
 interface SyncReport {
@@ -2108,6 +2113,8 @@ export class UpstreamSyncService implements OnModuleInit {
           id: true,
           durationDays: true,
           idempotencyKey: true,
+          createdAt: true,
+          payment: { select: { paidAt: true } },
           client: {
             select: { upstreamUuid: true, pppoeUsername: true, name: true },
           },
@@ -2151,6 +2158,17 @@ export class UpstreamSyncService implements OnModuleInit {
           continue;
         }
 
+        // New upstream clients have no expire date yet. Allow the first
+        // recharge to start from today, but only for recent payments; older
+        // payments need an operator to verify them in the panel first.
+        const referenceAt = job.payment?.paidAt ?? job.createdAt;
+        const firstRechargeAllowed = isWithinFirstRechargeWindow(
+          new Date(referenceAt),
+        );
+        const firstRechargeBlockedReason = firstRechargeAllowed
+          ? undefined
+          : `payment is older than ${FIRST_RECHARGE_WINDOW_DAYS} days; verify and recharge manually in the upstream panel`;
+
         let browserSession: BrowserSessionState | undefined;
         let activeSession: StoredSession | null = null;
         const probe = this.newClient();
@@ -2177,6 +2195,10 @@ export class UpstreamSyncService implements OnModuleInit {
             uuid,
             panelUsername,
             days,
+            firstRechargeStartAt: firstRechargeAllowed
+              ? dhakaDateString()
+              : undefined,
+            firstRechargeBlockedReason,
             headless: this.config.get<string>('PLAYWRIGHT_HEADLESS') !== 'false',
             timeoutMs: 300_000,
             session: browserSession,
@@ -2296,11 +2318,19 @@ export class UpstreamSyncService implements OnModuleInit {
             /LLM_UNAVAILABLE|LLM fallback unavailable|failover blocked|invalid_key|no_credit|rate_limited/i.test(
               message,
             );
+          const manual =
+            /UPSTREAM_EXPIRY_MISSING|FIRST_RECHARGE_START_INVALID/.test(message);
           const transient =
             !uiChanged &&
             (/OTP_NOT_RECEIVED|TIMEOUT|NETWORK|NO_RESPONSE|MODE_CHANGED/i.test(message) ||
               /ECONN|ENOTFOUND|EAI_AGAIN/i.test(message));
-          const nextStatus = llmBlocked ? 'queued' : transient ? 'queued' : 'failed';
+          const nextStatus = manual
+            ? 'needs_manual'
+            : llmBlocked
+              ? 'queued'
+              : transient
+                ? 'queued'
+                : 'failed';
 
           await this.prisma.rechargeJob.update({
             where: { id: job.id },

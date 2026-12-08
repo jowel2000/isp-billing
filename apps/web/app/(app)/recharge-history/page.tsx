@@ -28,6 +28,19 @@ const STATUS_TABS = [
   { label: 'Manual', value: 'needs_manual' },
 ];
 
+function rechargeErrorLabel(message: string): string {
+  if (message.includes('UPSTREAM_EXPIRY_MISSING')) {
+    if (/older than 7 days/i.test(message)) {
+      return 'Payment ৭ দিনের বেশি পুরোনো — panel-এ verify করে manual recharge দিন';
+    }
+    return 'Upstream-এ expire date নেই — panel থেকে manual recharge/activate করুন';
+  }
+  if (message.includes('INSUFFICIENT_UPSTREAM_BALANCE')) {
+    return 'Upstream balance যথেষ্ট নয় — balance যোগ করে আবার চেষ্টা করুন';
+  }
+  return message;
+}
+
 export default function RechargeHistoryPage() {
   const { user } = useLiveAuth();
   const [tab, setTab] = useState<Tab>('recharge');
@@ -447,9 +460,9 @@ export default function RechargeHistoryPage() {
                         row.lastError ? (
                           <span
                             className="demo-cell-sub recharge-error-text"
-                            title={row.lastError}
+                            title={rechargeErrorLabel(row.lastError)}
                           >
-                            {row.lastError}
+                            {rechargeErrorLabel(row.lastError)}
                           </span>
                         ) : null}
                         {row.attempts > 0 ? (

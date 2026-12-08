@@ -111,6 +111,10 @@ export async function browserLogin(options: BrowserLoginOptions): Promise<Browse
       userAgent: DEFAULT_UA,
       viewport: { width: 1280, height: 800 },
       locale: 'en-US',
+      // The panel calculates custom recharge ranges from the browser's local
+      // "today". Keep it aligned with the operators' Dhaka dates so a new
+      // client's first recharge starts on the same day the API planned.
+      timezoneId: 'Asia/Dhaka',
     });
 
     // Block heavy assets to keep login fast and light.

@@ -13,6 +13,14 @@ export interface BrowserRechargeOptions extends BrowserLoginOptions {
   panelUsername: string;
   /** Number of days to recharge. */
   days: number;
+  /**
+   * First recharge for a brand-new upstream client (no current expire date).
+   * When the panel shows an empty expire date, the recharge starts from this
+   * YYYY-MM-DD date instead of failing the UI-change/LLM path.
+   */
+  firstRechargeStartAt?: string;
+  /** Shown when an empty expire date cannot be auto-started (e.g. old payment). */
+  firstRechargeBlockedReason?: string;
   /** Optional LLM fallback hooks. Without them a selector failure aborts. */
   fallback?: UiFallbackHooks;
   /**
@@ -65,7 +73,8 @@ function findDays(text: string): string | null {
 function findExpireDate(text: string): string | null {
   const patterns = [
     /CURRENT\s+EXPIRE\s+DATE\s*[\n:]*\s*([0-9]{1,2} [A-Za-z]{3,9} [0-9]{4}(?:[ ,]+[0-9]{1,2}:[0-9]{2}\s?[AP]M)?)/i,
-    /EXPIRE\s+DATE\s*[\n:]*\s*([0-9]{1,2} [A-Za-z]{3,9} [0-9]{4})/i,
+    // Never read the "Next Expire Date" field as the current expiry.
+    /(?<!NEXT\s)EXPIRE\s+DATE\s*[\n:]*\s*([0-9]{1,2} [A-Za-z]{3,9} [0-9]{4})/i,
   ];
   for (const pattern of patterns) {
     const match = text.match(pattern);
@@ -81,6 +90,79 @@ function normalizeDate(raw: string): string | null {
   const year = parsed.getFullYear();
   if (year < 2020 || year > 2035) return null;
   return cleaned;
+}
+
+export type ExpireLabelState = 'absent' | 'empty' | 'present';
+
+function hasDateLikeToken(text: string): boolean {
+  return (
+    /\b\d{4}-\d{1,2}-\d{1,2}\b/.test(text) ||
+    /\b\d{1,2}[/.]\d{1,2}[/.]\d{2,4}\b/.test(text) ||
+    /\b\d{1,2}\s+[A-Za-z]{3,9},?\s+\d{4}\b/.test(text)
+  );
+}
+
+/**
+ * Distinguishes a genuinely empty expire date (new upstream client) from a
+ * changed layout. Only an existing label with no date value is treated as a
+ * first recharge; an absent/changed label still goes through the LLM fallback.
+ */
+export function expiryLabelState(text: string): ExpireLabelState {
+  const label = /CURRENT\s+EXPIRE\s+DATE|(?<!NEXT\s)EXPIRE\s+DATE/i.exec(text);
+  if (!label) return 'absent';
+
+  const tail = text.slice(label.index, label.index + 320);
+  const [firstLine, ...rest] = tail.split(/\r?\n/);
+  const inline = firstLine
+    .replace(/^.*?EXPIRE\s+DATE\s*[:\-]?\s*/i, '')
+    .trim();
+
+  if (inline && hasDateLikeToken(inline)) return 'present';
+
+  for (const raw of rest.slice(0, 5)) {
+    const line = raw.trim();
+    if (!line) continue;
+    // Stop at the next field so a later date (e.g. START DATE) is not
+    // mistaken for the expire value.
+    if (
+      /^(START|NEXT|NAME|MOBILE|PACKAGE|PPPOE|IP\s*ADDRESS|AREA|STATUS|COMMISSIONING)\b/i.test(
+        line,
+      )
+    ) {
+      break;
+    }
+    if (hasDateLikeToken(line)) return 'present';
+    if (/^(n\/?a|none|null|—|-)$/i.test(line)) break;
+  }
+
+  return 'empty';
+}
+
+export function parseRechargeStartDate(raw?: string | null): Date | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (!match) return null;
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(year, month - 1, day);
+
+  if (
+    date.getFullYear() !== year ||
+    date.getMonth() !== month - 1 ||
+    date.getDate() !== day
+  ) {
+    return null;
+  }
+
+  return date;
+}
+
+export function calendarDayKey(date: Date): string {
+  return `${date.getMonth() + 1}/${date.getDate()}/${date.getFullYear()}`;
 }
 
 function normalizeMoney(raw: string): string | null {
@@ -396,6 +478,55 @@ async function waitForPanelUsername(
   }
 }
 
+/**
+ * The client card renders asynchronously. Wait briefly for the expire date to
+ * settle, so a slow render is not mistaken for a new client with no expiry.
+ */
+async function readStableExpireText(page: Page, timeoutMs = 3_500): Promise<string> {
+  const deadline = Date.now() + timeoutMs;
+  let text = await page.locator('body').innerText().catch(() => '');
+
+  while (Date.now() < deadline) {
+    if (findExpireDate(text)) return text;
+
+    const state = expiryLabelState(text);
+    if (state === 'present') return text; // unrecognized format -> LLM fallback
+
+    await page.waitForTimeout(300);
+    const next = await page.locator('body').innerText().catch(() => text);
+    if (findExpireDate(next)) return next;
+    if (state === 'empty' && expiryLabelState(next) === 'empty') return next;
+    text = next;
+  }
+
+  return text;
+}
+
+async function clickCalendarDay(
+  page: Page,
+  dayKey: string,
+  options: { allowNavigate?: boolean } = {},
+): Promise<void> {
+  const button = page.locator(`button[data-day="${dayKey}"]`).first();
+  let visible = await button.count();
+
+  if (options.allowNavigate) {
+    for (let attempt = 0; attempt < 15 && !visible; attempt += 1) {
+      const next = page
+        .locator('button:has-text("›"), button[aria-label*="next" i]')
+        .first();
+      await next.click({ timeout: 5_000 }).catch(() => undefined);
+      await page.waitForTimeout(300);
+      visible = await button.count();
+    }
+  }
+
+  if (!visible) throw new Error(`CALENDAR_DAY_NOT_FOUND: ${dayKey}`);
+
+  await button.click({ timeout: 10_000 });
+  await page.waitForTimeout(400);
+}
+
 async function performRecharge(
   page: Page,
   options: BrowserRechargeOptions,
@@ -429,18 +560,55 @@ async function performRecharge(
     /BALANCE\s*[\n:]*\s*([0-9.,]+)\s*BDT/i,
   ]);
 
-  const expireBefore = await readValueWithFallback(
-    page,
-    options,
-    state,
-    'date',
-    'read_expire_date',
-    'the current expire date shown on the client recharge page',
-    () => findExpireDate(pageText),
-    normalizeDate,
-  );
+  const expireText = await readStableExpireText(page);
+  const directExpire = findExpireDate(expireText);
+  const expireState = expiryLabelState(expireText);
 
-  const start = new Date(expireBefore);
+  let expireBefore: string | null = null;
+  let start: Date;
+  let firstRecharge = false;
+
+  if (directExpire) {
+    const normalized = normalizeDate(directExpire);
+    if (!normalized) throw new Error('EXPIRE_DATE_INVALID');
+    expireBefore = normalized;
+    start = new Date(normalized);
+  } else if (expireState === 'empty') {
+    // A brand-new upstream client has the label but no value yet. Start the
+    // first recharge from an explicit date instead of asking the LLM to invent
+    // one. Old payments are blocked by the API before this point.
+    if (!options.firstRechargeStartAt) {
+      throw new Error(
+        `UPSTREAM_EXPIRY_MISSING: ${
+          options.firstRechargeBlockedReason ??
+          'upstream panel has no expire date; verify and recharge manually'
+        }`,
+      );
+    }
+
+    const parsedStart = parseRechargeStartDate(options.firstRechargeStartAt);
+    if (!parsedStart) throw new Error('FIRST_RECHARGE_START_INVALID');
+    start = parsedStart;
+    firstRecharge = true;
+    await options.onProgress?.(
+      'first_recharge',
+      `no current expire date; starting from ${options.firstRechargeStartAt}`,
+    );
+  } else {
+    expireBefore = await readValueWithFallback(
+      page,
+      options,
+      state,
+      'date',
+      'read_expire_date',
+      'the current expire date shown on the client recharge page',
+      () => findExpireDate(expireText),
+      normalizeDate,
+    );
+
+    start = new Date(expireBefore);
+  }
+
   if (Number.isNaN(start.getTime())) throw new Error('EXPIRE_DATE_INVALID');
 
   const end = new Date(start.getTime());
@@ -472,52 +640,78 @@ async function performRecharge(
     (candidate) => /custom|range/i.test(candidate.name),
   );
 
-  // ---- Pick the end date (start is pre-selected from current expiry) ------
-  const endDay = `${end.getMonth() + 1}/${end.getDate()}/${end.getFullYear()}`;
+  // ---- Pick the end date ---------------------------------------------------
+  // The panel's range picker always starts from max(today, current expiry).
+  // For a new client that is today in Dhaka (browser timezone), so only the
+  // end date has to be clicked.
+  const endDay = calendarDayKey(end);
 
   const pickEndDate = async () => {
-    const endButton = page.locator(`button[data-day="${endDay}"]`).first();
-    let visible = await endButton.count();
-
-    for (let attempt = 0; attempt < 3 && !visible; attempt += 1) {
-      const next = page
-        .locator('button:has-text("›"), button[aria-label*="next" i]')
-        .first();
-      await next.click({ timeout: 5_000 }).catch(() => undefined);
-      await page.waitForTimeout(400);
-      visible = await endButton.count();
-    }
-
-    if (!visible) throw new Error(`calendar day ${endDay} not found`);
-    await endButton.click({ timeout: 10_000 });
+    await clickCalendarDay(page, endDay, { allowNavigate: true });
     // Let the panel recalculate the selected range before reading the total.
     await page.waitForTimeout(500);
   };
 
-  await clickWithFallback(
-    page,
-    options,
-    state,
-    'pick_end_date',
-    `the calendar day button for ${endDay} (data-day="${endDay}")`,
-    pickEndDate,
-    (candidate) =>
-      candidate.dataDay
-        ? candidate.dataDay === endDay
-        : candidate.name.includes(endDay) || candidate.name === String(end.getDate()),
-  );
+  if (firstRecharge) {
+    try {
+      await pickEndDate();
+    } catch (error) {
+      throw new Error(
+        `UPSTREAM_EXPIRY_MISSING: could not select the first-recharge end date (${messageOf(error)})`,
+      );
+    }
+  } else {
+    await clickWithFallback(
+      page,
+      options,
+      state,
+      'pick_end_date',
+      `the calendar day button for ${endDay} (data-day="${endDay}")`,
+      pickEndDate,
+      (candidate) =>
+        candidate.dataDay
+          ? candidate.dataDay === endDay
+          : candidate.name.includes(endDay) ||
+            candidate.name === String(end.getDate()),
+    );
+  }
+
+  // The total duration appears after the panel recalculates the range.
+  await page
+    .waitForFunction(
+      () => {
+        const doc = (globalThis as unknown as {
+          document: { body: { innerText: string } };
+        }).document;
+        return /TOTAL\s*DURATION/i.test(doc.body.innerText);
+      },
+      undefined,
+      { timeout: 5_000 },
+    )
+    .catch(() => undefined);
 
   const periodText = await page.locator('body').innerText();
-  const totalDays = await readValueWithFallback(
-    page,
-    options,
-    state,
-    'days',
-    'verify_total_duration',
-    'the total duration in days shown for the selected recharge range',
-    () => findDays(periodText),
-    normalizeDays,
-  );
+  let totalDays: string | null;
+
+  if (firstRecharge) {
+    totalDays = findDays(periodText);
+    if (!totalDays) {
+      throw new Error(
+        'UPSTREAM_EXPIRY_MISSING: total duration was not shown after selecting the first-recharge dates',
+      );
+    }
+  } else {
+    totalDays = await readValueWithFallback(
+      page,
+      options,
+      state,
+      'days',
+      'verify_total_duration',
+      'the total duration in days shown for the selected recharge range',
+      () => findDays(periodText),
+      normalizeDays,
+    );
+  }
 
   if (Number(totalDays) !== options.days) {
     throw new Error(
