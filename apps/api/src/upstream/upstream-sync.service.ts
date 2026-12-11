@@ -39,7 +39,12 @@ interface SyncReport {
   lastUpdatedAt: string | null;
   packages: { fetched: number; created: number; updated: number };
   areas: { fetched: number; created: number; updated: number };
-  clients: { fetched: number; created: number; updated: number };
+  clients: {
+    fetched: number;
+    created: number;
+    updated: number;
+    archived?: number;
+  };
   loginHistory: { fetched: number; created: number };
   errors: string[];
   note?: string;
@@ -844,7 +849,7 @@ export class UpstreamSyncService implements OnModuleInit {
       lastUpdatedAt: null,
       packages: { fetched: 0, created: 0, updated: 0 },
       areas: { fetched: 0, created: 0, updated: 0 },
-      clients: { fetched: 0, created: 0, updated: 0 },
+      clients: { fetched: 0, created: 0, updated: 0, archived: 0 },
       loginHistory: { fetched: 0, created: 0 },
       errors: [],
     });
@@ -1390,10 +1395,19 @@ export class UpstreamSyncService implements OnModuleInit {
       lastUpdatedAt: null,
       packages: { fetched: 0, created: 0, updated: 0 },
       areas: { fetched: 0, created: 0, updated: 0 },
-      clients: { fetched: 0, created: 0, updated: 0 },
+      clients: { fetched: 0, created: 0, updated: 0, archived: 0 },
       loginHistory: { fetched: 0, created: 0 },
       errors: [],
     };
+
+    // Upstream reconciliation: only archive local clients when BOTH the area
+    // list and the complete per-area client scan succeeded. This prevents a
+    // partial/empty API response from archiving live clients.
+    const seenClientIds = new Set<string>();
+    const scannedAreaIds = new Set<string>();
+    const fetchedByArea = new Map<string, number>();
+    let areaScanOk = false;
+    let clientScanOk = true;
 
     if (runId) {
       await this.syncStatus.step(
@@ -1525,6 +1539,7 @@ export class UpstreamSyncService implements OnModuleInit {
             },
           });
         }
+        areaScanOk = true;
       } catch (error) {
         const message = (error as Error).message;
         report.errors.push(`areas: ${message}`);
@@ -1556,6 +1571,8 @@ export class UpstreamSyncService implements OnModuleInit {
         // Fetch the client list per area (the upstream /clients endpoint only
         // returns area summaries, not individual clients).
         for (const areaRow of areaRows) {
+          scannedAreaIds.add(areaRow.id);
+          let areaFetched = 0;
           let page = 1;
           let lastPage = 1;
 
@@ -1565,6 +1582,7 @@ export class UpstreamSyncService implements OnModuleInit {
             );
             lastPage = lp;
             fetched += list.length;
+            areaFetched += list.length;
 
             for (const item of list) {
             const upstreamId = str(item.id ?? item.uid ?? item.client_id);
@@ -1606,6 +1624,7 @@ export class UpstreamSyncService implements OnModuleInit {
               (!upstreamId && !upstreamUuid) ||
               (!displayName && !mobile && !pppoe)
             ) {
+              clientScanOk = false;
               report.errors.push(
                 `clients: skipped a malformed row in area ${areaRow.name}`,
               );
@@ -1649,7 +1668,7 @@ export class UpstreamSyncService implements OnModuleInit {
             const byUpstreamId = upstreamId
               ? await this.prisma.client.findFirst({
                   where: { tenantId, upstreamId },
-                  select: { id: true, upstreamId: true },
+                  select: { id: true, upstreamId: true, status: true },
                 })
               : null;
             const existing =
@@ -1661,7 +1680,7 @@ export class UpstreamSyncService implements OnModuleInit {
                       mobile,
                       OR: [{ upstreamId: null }, { upstreamId: '' }],
                     },
-                    select: { id: true, upstreamId: true },
+                    select: { id: true, upstreamId: true, status: true },
                   })
                 : null);
 
@@ -1676,7 +1695,11 @@ export class UpstreamSyncService implements OnModuleInit {
                   ...(pppoe ? { pppoeUsername: pppoe } : {}),
                   ...(ipAddress ? { ipAddress } : {}),
                   areaId: area?.id ?? areaRow.id,
-                  ...(mappedStatus ? { status: mappedStatus } : {}),
+                  ...(mappedStatus
+                    ? { status: mappedStatus }
+                    : existing.status === 'archived'
+                      ? { status: 'active' }
+                      : {}),
                   isOnline: Boolean(item.is_online),
                   ...(item.is_online ? { lastSeenAt: new Date() } : {}),
                 },
@@ -1733,6 +1756,7 @@ export class UpstreamSyncService implements OnModuleInit {
                 }
               }
 
+              seenClientIds.add(existing.id);
               report.clients.updated += 1;
             } else {
               const paymentCode = await this.generatePaymentCode(tenantId);
@@ -1784,6 +1808,7 @@ export class UpstreamSyncService implements OnModuleInit {
                 });
               }
 
+              seenClientIds.add(created.id);
               report.clients.created += 1;
             }
 
@@ -1824,10 +1849,13 @@ export class UpstreamSyncService implements OnModuleInit {
 
             page += 1;
           } while (page <= Math.min(lastPage, 100));
+
+          fetchedByArea.set(areaRow.id, areaFetched);
         }
 
         report.clients.fetched = fetched;
       } catch (error) {
+        clientScanOk = false;
         const message = (error as Error).message;
         report.errors.push(`clients: ${message}`);
         await this.syncStatus.recordError(tenantId, runId ?? null, {
@@ -1838,7 +1866,114 @@ export class UpstreamSyncService implements OnModuleInit {
       }
     }
 
+    if (
+      scope.areas &&
+      areaScanOk &&
+      clientScanOk &&
+      scannedAreaIds.size > 0 &&
+      seenClientIds.size > 0
+    ) {
+      try {
+        await this.reconcileArchivedClients(
+          tenantId,
+          [...scannedAreaIds],
+          [...seenClientIds],
+          fetchedByArea,
+          report,
+        );
+      } catch (error) {
+        this.logger.warn(
+          `Upstream client archiving skipped: ${(error as Error).message}`,
+        );
+      }
+    }
+
     return report;
+  }
+
+  /**
+   * Keeps the local database in step with upstream: clients that were not
+   * returned by a complete upstream scan are moved to the Archive list instead
+   * of being deleted. Archived rows (and their invoices/payments) are kept.
+   */
+  private async reconcileArchivedClients(
+    tenantId: string,
+    scannedAreaIds: string[],
+    seenClientIds: string[],
+    fetchedByArea: Map<string, number>,
+    report: SyncReport,
+  ) {
+    const localClients = await this.prisma.client.findMany({
+      where: {
+        tenantId,
+        areaId: { in: scannedAreaIds },
+        upstreamId: { not: null },
+        status: { notIn: ['removed', 'archived'] },
+      },
+      select: { id: true, areaId: true },
+    });
+    if (!localClients.length) return;
+
+    const localByArea = new Map<string, number>();
+    for (const client of localClients) {
+      if (!client.areaId) continue;
+      localByArea.set(client.areaId, (localByArea.get(client.areaId) ?? 0) + 1);
+    }
+
+    // A completely empty area response is far more likely to be an upstream
+    // failure than a real bulk deletion, so keep everything untouched.
+    for (const [areaId, count] of localByArea) {
+      if (count > 0 && (fetchedByArea.get(areaId) ?? 0) === 0) {
+        this.logger.warn(
+          `Upstream archiving skipped: area ${areaId} returned zero clients`,
+        );
+        return;
+      }
+    }
+
+    // Never archive a large share of the tenant from one scan.
+    if (seenClientIds.length < Math.ceil(localClients.length * 0.8)) {
+      this.logger.warn(
+        `Upstream archiving skipped: only ${seenClientIds.length}/${localClients.length} clients returned`,
+      );
+      return;
+    }
+
+    const seen = new Set(seenClientIds);
+    const missing = localClients.filter((client) => !seen.has(client.id));
+    if (!missing.length) return;
+
+    const archived = await this.prisma.client.updateMany({
+      where: {
+        tenantId,
+        id: { in: missing.map((client) => client.id) },
+        status: { notIn: ['removed', 'archived'] },
+      },
+      data: { status: 'archived', isOnline: false },
+    });
+
+    if (!archived.count) return;
+
+    report.clients.archived = (report.clients.archived ?? 0) + archived.count;
+    await this.prisma.auditLog
+      .create({
+        data: {
+          tenantId,
+          actorId: null,
+          action: 'client.upstream_archive',
+          entityType: 'client',
+          entityId: 'upstream_sync',
+          after: JSON.stringify({
+            count: archived.count,
+            returned: seenClientIds.length,
+            local: localClients.length,
+          }),
+        },
+      })
+      .catch(() => undefined);
+    this.logger.log(
+      `Archived ${archived.count} client(s) missing from upstream`,
+    );
   }
 
   /**

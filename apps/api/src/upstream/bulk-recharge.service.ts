@@ -487,7 +487,7 @@ export class BulkRechargeService implements OnModuleInit, OnModuleDestroy {
       where: {
         tenantId,
         id: { in: uniqueIds },
-        status: { not: 'removed' },
+        status: { notIn: ['removed', 'archived'] },
       },
       include: {
         area: { select: { id: true, name: true, upstreamId: true } },

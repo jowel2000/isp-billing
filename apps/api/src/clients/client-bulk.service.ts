@@ -73,7 +73,7 @@ export class ClientBulkService {
     if (!area) throw new NotFoundException(`Area ${key} was not found`);
 
     const clients = await this.prisma.client.findMany({
-      where: { tenantId: actor.tenantId, areaId: area.id, status: { not: 'removed' } },
+      where: { tenantId: actor.tenantId, areaId: area.id, status: { notIn: ['removed', 'archived'] } },
       orderBy: { name: 'asc' },
       select: {
         publicId: true,
@@ -118,7 +118,7 @@ export class ClientBulkService {
     const clients: MatchedClient[] = await this.prisma.client.findMany({
       where: {
         tenantId: actor.tenantId,
-        status: { not: 'removed' },
+        status: { notIn: ['removed', 'archived'] },
         OR: [
           { paymentCode: { in: references } },
           { publicId: { in: references } },
@@ -214,7 +214,7 @@ export class ClientBulkService {
       where: {
         id: { in: ids },
         tenantId: actor.tenantId,
-        status: { not: 'removed' },
+        status: { notIn: ['removed', 'archived'] },
       },
       select: { id: true },
     });

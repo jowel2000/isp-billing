@@ -43,6 +43,7 @@ const STATUS_TABS = [
   { label: 'Expired', value: 'expired' },
   { label: 'Inactive', value: 'inactive' },
   { label: 'Free', value: 'free' },
+  { label: 'Archive', value: 'archived' },
 ];
 
 interface Summary {
@@ -270,6 +271,8 @@ export default function LiveClientsPage() {
         return stats.inactive;
       case 'free':
         return stats.free;
+      case 'archived':
+        return stats.archived;
       default:
         return null;
     }

@@ -957,7 +957,11 @@ export class PaymentsService {
 
     // 2) Reference → client (never guess another account).
     const client = await this.prisma.client.findFirst({
-      where: { tenantId: actor.tenantId, paymentCode: referenceCode },
+      where: {
+        tenantId: actor.tenantId,
+        paymentCode: referenceCode,
+        status: { notIn: ['removed', 'archived'] },
+      },
       include: {
         billingProfile: true,
         subscriptions: {

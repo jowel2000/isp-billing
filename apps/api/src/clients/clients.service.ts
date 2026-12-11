@@ -75,7 +75,7 @@ export class ClientsService {
   async stats(actor: AuthUser, areaId?: string) {
     const base: Prisma.ClientWhereInput = {
       tenantId: actor.tenantId,
-      status: { not: 'removed' },
+      status: { notIn: ['removed', 'archived'] },
       ...(areaId ? { areaId } : {}),
     };
 
@@ -83,15 +83,23 @@ export class ClientsService {
       AND: [base, this.statusFilter(status) as Prisma.ClientWhereInput],
     });
 
-    const [total, active, expired, inactive, free] = await this.prisma.$transaction([
-      this.prisma.client.count({ where: base }),
-      this.prisma.client.count({ where: withStatus('active') }),
-      this.prisma.client.count({ where: withStatus('expired') }),
-      this.prisma.client.count({ where: withStatus('inactive') }),
-      this.prisma.client.count({ where: withStatus('free') }),
-    ]);
+    const archivedWhere: Prisma.ClientWhereInput = {
+      tenantId: actor.tenantId,
+      status: 'archived',
+      ...(areaId ? { areaId } : {}),
+    };
 
-    return { total, active, expired, inactive, free };
+    const [total, active, expired, inactive, free, archived] =
+      await this.prisma.$transaction([
+        this.prisma.client.count({ where: base }),
+        this.prisma.client.count({ where: withStatus('active') }),
+        this.prisma.client.count({ where: withStatus('expired') }),
+        this.prisma.client.count({ where: withStatus('inactive') }),
+        this.prisma.client.count({ where: withStatus('free') }),
+        this.prisma.client.count({ where: archivedWhere }),
+      ]);
+
+    return { total, active, expired, inactive, free, archived };
   }
 
   /** Per-client payment + recharge history for the modal. */
@@ -427,12 +435,24 @@ export class ClientsService {
   }
 
   private buildWhere(tenantId: string, query: ListClientsDto): Prisma.ClientWhereInput {
+    const requestedStatus = query.status?.trim().toLowerCase();
+    const archiveOnly = requestedStatus === 'archived';
+
+    // Archived clients are kept out of the normal operational list, including
+    // the "All" tab, and only appear when the Archive tab is selected.
     const and: Prisma.ClientWhereInput[] = [
-      { tenantId, status: { not: 'removed' } },
+      {
+        tenantId,
+        status: archiveOnly
+          ? { equals: 'archived' }
+          : { notIn: ['removed', 'archived'] },
+      },
     ];
 
-    const statusWhere = this.statusFilter(query.status);
-    if (statusWhere) and.push(statusWhere);
+    if (!archiveOnly) {
+      const statusWhere = this.statusFilter(query.status);
+      if (statusWhere) and.push(statusWhere);
+    }
     if (query.areaId) and.push({ areaId: query.areaId });
     if (query.online === 'true') and.push({ isOnline: true });
     else if (query.online === 'false') and.push({ isOnline: false });

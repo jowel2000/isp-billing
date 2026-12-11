@@ -414,6 +414,7 @@ export interface ClientStats {
   expired: number;
   inactive: number;
   free: number;
+  archived: number;
 }
 
 export function getClientStats(areaId?: string) {
@@ -818,7 +819,12 @@ export interface UpstreamSyncResult {
   lastUpdatedAt: string | null;
   packages: { fetched: number; created: number; updated: number };
   areas: { fetched: number; created: number; updated: number };
-  clients: { fetched: number; created: number; updated: number };
+  clients: {
+    fetched: number;
+    created: number;
+    updated: number;
+    archived?: number;
+  };
   errors: string[];
   note?: string;
   retryAfterSeconds?: number;
@@ -1554,6 +1560,7 @@ export function statusTone(status: string): string {
     refunded: 'red',
     inactive: 'amber',
     free: 'blue',
+    archived: 'gray',
     draft: 'gray',
     waived: 'gray',
     queued: 'amber',

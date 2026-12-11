@@ -188,6 +188,7 @@ export function ClientFormModal({
                   <option value="inactive">Inactive</option>
                   <option value="expired">Expired</option>
                   <option value="free">Free</option>
+                  <option value="archived">Archived</option>
                   <option value="removed">Removed</option>
                 </select>
               </div>
