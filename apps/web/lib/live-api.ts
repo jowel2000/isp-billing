@@ -16,9 +16,14 @@ export interface ApiClient {
   billingType: string;
   pppoeUsername?: string | null;
   ipAddress?: string | null;
+  photoPath?: string | null;
   hasPppoePassword: boolean;
   hasNid: boolean;
   hasUpstreamUuid?: boolean;
+  upstreamProvisioning?: {
+    status: 'completed' | 'failed' | 'skipped';
+    message: string | null;
+  };
   duePaisa: number;
   area?: { id: string; name: string } | null;
   billingProfile?: {
@@ -422,6 +427,71 @@ export function getClientStats(areaId?: string) {
   return liveFetch<ClientStats>(`/clients/stats${query}`);
 }
 
+export interface ClientDeletionRequestRecord {
+  id: string;
+  status: 'pending' | 'approved' | 'rejected';
+  reason: string | null;
+  createdAt: string;
+  approvedAt: string | null;
+  client: {
+    id: string;
+    name: string;
+    publicId: string;
+    paymentCode: string | null;
+    status: string;
+    area: { name: string } | null;
+  };
+  requestedBy: {
+    id: string;
+    name: string;
+    loginId: string | null;
+    role?: { name: string } | null;
+  };
+  approvedBy: {
+    id: string;
+    name: string;
+    loginId: string | null;
+    role?: { name: string } | null;
+  } | null;
+}
+
+export function requestClientDeletion(clientId: string, reason?: string) {
+  return liveFetch<ClientDeletionRequestRecord & { alreadyPending: boolean }>(
+    `/clients/${clientId}/deletion-request`,
+    { method: 'POST', body: JSON.stringify({ reason }) },
+  );
+}
+
+export function getClientDeletionRequests(status = 'all') {
+  return liveFetch<ClientDeletionRequestRecord[]>(
+    `/clients/deletion-requests?status=${encodeURIComponent(status)}`,
+  );
+}
+
+export function approveClientDeletion(requestId: string, note?: string) {
+  return liveFetch<ClientDeletionRequestRecord>(
+    `/clients/deletion-requests/${requestId}/approve`,
+    { method: 'POST', body: JSON.stringify({ note }) },
+  );
+}
+
+export function rejectClientDeletion(requestId: string, note?: string) {
+  return liveFetch<ClientDeletionRequestRecord>(
+    `/clients/deletion-requests/${requestId}/reject`,
+    { method: 'POST', body: JSON.stringify({ note }) },
+  );
+}
+
+export function deleteClient(id: string) {
+  return liveFetch<{ success: boolean }>(`/clients/${id}`, { method: 'DELETE' });
+}
+
+export function provisionClientUpstream(id: string) {
+  return liveFetch<ApiClient>(`/clients/${id}/provision-upstream`, {
+    method: 'POST',
+  });
+}
+
 export interface ClientRechargePayment {
   id: string;
   amount: number;
@@ -695,6 +765,7 @@ export interface ManagedUser {
   loginId: string | null;
   userCode: string | null;
   email: string | null;
+  photoPath?: string | null;
   status: string;
   lastLoginAt: string | null;
   createdAt: string;
@@ -952,7 +1023,13 @@ export function restoreUser(id: string) {
 
 export function updateManagedUser(
   id: string,
-  payload: { name?: string; mobile?: string; loginId?: string; email?: string },
+  payload: {
+    name?: string;
+    mobile?: string;
+    loginId?: string;
+    email?: string;
+    photoData?: string;
+  },
 ) {
   return liveFetch<ManagedUser>(`/users/${id}`, {
     method: 'PATCH',

@@ -3,6 +3,7 @@
 import { FormEvent, useState } from 'react';
 import type { ApiArea, ApiClient, ApiPackage } from '@/lib/live-api';
 import { createClient, formatPaisa, updateClient } from '@/lib/live-api';
+import { fileToAvatarDataUrl } from '@/lib/avatar-image';
 import { Icon } from './icon';
 
 interface ClientFormModalProps {
@@ -42,6 +43,8 @@ export function ClientFormModal({
     nidNumber: '',
     autoRecharge: client?.billingProfile?.autoRecharge ?? false,
   });
+  const [photoData, setPhotoData] = useState(client?.photoPath ?? '');
+  const [photoError, setPhotoError] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -74,10 +77,17 @@ export function ClientFormModal({
         payload.monthlyAmountPaisa = Math.round(Number(form.monthlyAmountTaka) * 100);
       }
       if (mode === 'edit') payload.status = form.status;
+      if (photoData) payload.photoData = photoData;
+      else if (mode === 'edit' && client?.photoPath) payload.photoData = '';
 
       if (mode === 'add') {
         const created = await createClient(payload);
-        onSaved(`ক্লায়েন্ট তৈরি হয়েছে — Ref ${created.paymentCode ?? '—'}`);
+        const provision = created.upstreamProvisioning;
+        onSaved(
+          provision && provision.status !== 'completed'
+            ? `ক্লায়েন্ট তৈরি হয়েছে — Ref ${created.paymentCode ?? '—'} · upstream: ${provision.message ?? provision.status}`
+            : `ক্লায়েন্ট তৈরি হয়েছে — Ref ${created.paymentCode ?? '—'}`,
+        );
       } else if (client) {
         const updated = await updateClient(client.id, payload);
         onSaved(`ক্লায়েন্ট আপডেট হয়েছে — Ref ${updated.paymentCode ?? '—'}`);
@@ -108,6 +118,46 @@ export function ClientFormModal({
 
         <form onSubmit={onSubmit}>
           <div className="live-form-grid">
+            <div className="live-field full">
+              <label htmlFor="photo">প্রোফাইল ছবি</label>
+              <div className="avatar-upload-row">
+                <span className="demo-avatar avatar-preview">
+                  {photoData ? (
+                    <img src={photoData} alt="Client profile" />
+                  ) : (
+                    (form.name || 'C').slice(0, 2).toUpperCase()
+                  )}
+                </span>
+                <input
+                  id="photo"
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={async (event) => {
+                    const file = event.target.files?.[0];
+                    if (!file) return;
+                    setPhotoError('');
+                    try {
+                      setPhotoData(await fileToAvatarDataUrl(file));
+                    } catch (err) {
+                      setPhotoError(
+                        err instanceof Error ? err.message : 'ছবি প্রসেস করা যায়নি',
+                      );
+                    }
+                  }}
+                />
+                {photoData ? (
+                  <button
+                    className="demo-btn ghost sm"
+                    type="button"
+                    onClick={() => setPhotoData('')}
+                  >
+                    ছবি সরান
+                  </button>
+                ) : null}
+              </div>
+              {photoError ? <small className="live-error">{photoError}</small> : null}
+            </div>
+
             <div className="live-field">
               <label htmlFor="name">নাম *</label>
               <input

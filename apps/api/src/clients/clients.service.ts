@@ -8,9 +8,11 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@isp/db';
 import { decryptString, encryptString } from '../common/crypto';
+import { normalizePhotoData } from '../common/photo';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AuthUser } from '../auth/types/auth-user';
 import { PaymentsService } from '../payments/payments.service';
+import { UpstreamSyncService } from '../upstream/upstream-sync.service';
 import { ClientAccountService } from './client-account.service';
 import { CreateClientDto } from './dto/create-client.dto';
 import { ListClientsDto } from './dto/list-clients.dto';
@@ -31,6 +33,7 @@ export class ClientsService {
     private readonly prisma: PrismaService,
     private readonly clientAccounts: ClientAccountService,
     private readonly payments: PaymentsService,
+    private readonly upstreamSync: UpstreamSyncService,
   ) {}
 
   async list(actor: AuthUser, query: ListClientsDto) {
@@ -241,6 +244,7 @@ export class ClientsService {
         altMobile: dto.altMobile,
         areaId: dto.areaId,
         address: dto.address,
+        photoPath: normalizePhotoData(dto.photoData) ?? null,
         billingType: dto.billingType ?? 'prepaid',
         status: dto.status ?? 'active',
         pppoeUsername: dto.pppoeUsername,
@@ -275,7 +279,71 @@ export class ClientsService {
       mobile: dto.mobile,
     });
 
-    return this.get(actor, client.id);
+    // Push the new client to the upstream panel when enough information is
+    // available. A failure must not roll back the local record; it is reported
+    // back to the operator and can be retried after the upstream session is up.
+    let provisionError: string | null = null;
+    const upstreamArea = dto.areaId
+      ? await this.prisma.area.findFirst({
+          where: { id: dto.areaId, tenantId: actor.tenantId },
+          select: { upstreamId: true },
+        })
+      : null;
+    const upstreamPackage = dto.packageId
+      ? await this.prisma.package.findFirst({
+          where: { id: dto.packageId, tenantId: actor.tenantId },
+          select: { upstreamId: true, localPrice: true },
+        })
+      : null;
+    const canProvision =
+      Boolean(dto.pppoeUsername?.trim()) &&
+      Boolean(dto.pppoePassword) &&
+      Boolean(upstreamArea?.upstreamId) &&
+      Boolean(upstreamPackage?.upstreamId);
+
+    if (canProvision) {
+      try {
+        const provisioned = await this.upstreamSync.provisionClient(actor.tenantId, {
+          name: dto.name,
+          mobile: dto.mobile,
+          pppoeUsername: dto.pppoeUsername!.trim(),
+          pppoePassword: dto.pppoePassword!,
+          areaUpstreamId: upstreamArea!.upstreamId!,
+          packageUpstreamId: upstreamPackage!.upstreamId!,
+          monthlyBillPaisa:
+            dto.monthlyAmountPaisa ?? Number(upstreamPackage!.localPrice ?? 0),
+        });
+        await this.prisma.client.update({
+          where: { id: client.id },
+          data: {
+            upstreamUuid: provisioned.upstreamUuid,
+            ...(provisioned.upstreamId
+              ? { upstreamId: provisioned.upstreamId }
+              : {}),
+          },
+        });
+      } catch (error) {
+        provisionError = (error as Error).message;
+        await this.audit(actor, 'client.upstream_provision_failed', client.id, {
+          message: provisionError,
+        }).catch(() => undefined);
+      }
+    }
+
+    const result = await this.get(actor, client.id);
+    return {
+      ...result,
+      upstreamProvisioning: canProvision
+        ? {
+            status: provisionError ? 'failed' : 'completed',
+            message: provisionError,
+          }
+        : {
+            status: 'skipped',
+            message:
+              'PPPoE username/password, upstream area or upstream package missing',
+          },
+    };
   }
 
   async update(actor: AuthUser, id: string, dto: UpdateClientDto) {
@@ -293,6 +361,9 @@ export class ClientsService {
       ...(dto.mobile !== undefined ? { mobile: dto.mobile } : {}),
       ...(dto.altMobile !== undefined ? { altMobile: dto.altMobile } : {}),
       ...(dto.address !== undefined ? { address: dto.address } : {}),
+      ...(dto.photoData !== undefined
+        ? { photoPath: normalizePhotoData(dto.photoData) }
+        : {}),
       ...(dto.status !== undefined ? { status: dto.status } : {}),
       ...(dto.billingType !== undefined ? { billingType: dto.billingType } : {}),
       ...(dto.pppoeUsername !== undefined ? { pppoeUsername: dto.pppoeUsername } : {}),
@@ -416,9 +487,229 @@ export class ClientsService {
     });
     if (!existing) throw new NotFoundException('Client not found');
 
-    await this.prisma.client.update({ where: { id }, data: { status: 'removed' } });
-    await this.audit(actor, 'client.remove', id, { previousStatus: existing.status });
+    // Deletion means "archive": invoices, payments and recharge history stay
+    // available for audit, while the client leaves the operational lists.
+    await this.prisma.$transaction([
+      this.prisma.client.update({
+        where: { id },
+        data: { status: 'archived', isOnline: false },
+      }),
+      this.prisma.clientDeletionRequest.updateMany({
+        where: { tenantId: actor.tenantId, clientId: id, status: 'pending' },
+        data: {
+          status: 'approved',
+          approvedById: actor.id,
+          approvedAt: new Date(),
+        },
+      }),
+    ]);
+    await this.audit(actor, 'client.archive', id, { previousStatus: existing.status });
     return { success: true };
+  }
+
+  async provisionUpstream(actor: AuthUser, clientId: string) {
+    const client = await this.prisma.client.findFirst({
+      where: { id: clientId, tenantId: actor.tenantId },
+      include: {
+        area: { select: { upstreamId: true } },
+        billingProfile: { select: { monthlyAmountOverride: true } },
+        subscriptions: {
+          where: { status: 'active' },
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+          include: { package: { select: { upstreamId: true, localPrice: true } } },
+        },
+      },
+    });
+    if (!client) throw new NotFoundException('Client not found');
+    if (client.upstreamUuid) {
+      throw new BadRequestException('Client already has an upstream UUID');
+    }
+    if (!client.pppoeUsername || !client.pppoePasswordEnc) {
+      throw new BadRequestException(
+        'PPPoE username and password are required for upstream provisioning',
+      );
+    }
+    const areaUpstreamId = client.area?.upstreamId;
+    const pkg = client.subscriptions[0]?.package;
+    if (!areaUpstreamId || !pkg?.upstreamId) {
+      throw new BadRequestException(
+        'Area and package must be linked to upstream before provisioning',
+      );
+    }
+
+    const provisioned = await this.upstreamSync.provisionClient(actor.tenantId, {
+      name: client.name,
+      mobile: client.mobile,
+      pppoeUsername: client.pppoeUsername,
+      pppoePassword: decryptString(client.pppoePasswordEnc),
+      areaUpstreamId,
+      packageUpstreamId: pkg.upstreamId,
+      monthlyBillPaisa: Number(
+        client.billingProfile?.monthlyAmountOverride ?? pkg.localPrice ?? 0,
+      ),
+    });
+    await this.prisma.client.update({
+      where: { id: client.id },
+      data: {
+        upstreamUuid: provisioned.upstreamUuid,
+        ...(provisioned.upstreamId ? { upstreamId: provisioned.upstreamId } : {}),
+      },
+    });
+    await this.audit(actor, 'client.upstream_provision', client.id, {
+      upstreamUuid: provisioned.upstreamUuid,
+    });
+    return this.get(actor, client.id);
+  }
+
+  async requestDeletion(
+    actor: AuthUser,
+    clientId: string,
+    reason?: string,
+  ) {
+    const client = await this.prisma.client.findFirst({
+      where: { id: clientId, tenantId: actor.tenantId },
+      select: { id: true, status: true },
+    });
+    if (!client) throw new NotFoundException('Client not found');
+    if (client.status === 'archived' || client.status === 'removed') {
+      throw new BadRequestException('Client is already archived');
+    }
+
+    const pending = await this.prisma.clientDeletionRequest.findFirst({
+      where: {
+        tenantId: actor.tenantId,
+        clientId,
+        status: 'pending',
+      },
+    });
+    if (pending) {
+      return { ...pending, alreadyPending: true };
+    }
+
+    const request = await this.prisma.clientDeletionRequest.create({
+      data: {
+        tenantId: actor.tenantId,
+        clientId,
+        requestedById: actor.id,
+        reason: reason?.trim() || null,
+      },
+      include: {
+        requestedBy: { select: { id: true, name: true, loginId: true } },
+      },
+    });
+
+    await this.audit(actor, 'client.deletion_request', clientId, {
+      requestId: request.id,
+      reason: request.reason,
+    });
+
+    return { ...request, alreadyPending: false };
+  }
+
+  async listDeletionRequests(actor: AuthUser, status = 'pending') {
+    const normalized = status === 'all' ? undefined : status;
+    return this.prisma.clientDeletionRequest.findMany({
+      where: {
+        tenantId: actor.tenantId,
+        ...(normalized ? { status: normalized } : {}),
+      },
+      include: {
+        client: {
+          select: {
+            id: true,
+            name: true,
+            publicId: true,
+            paymentCode: true,
+            status: true,
+            area: { select: { name: true } },
+          },
+        },
+        requestedBy: { select: { id: true, name: true, loginId: true, role: { select: { name: true } } } },
+        approvedBy: { select: { id: true, name: true, loginId: true, role: { select: { name: true } } } },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+    });
+  }
+
+  async approveDeletion(actor: AuthUser, requestId: string, note?: string) {
+    const request = await this.prisma.clientDeletionRequest.findFirst({
+      where: { id: requestId, tenantId: actor.tenantId },
+      include: { client: { select: { id: true, status: true } } },
+    });
+    if (!request) throw new NotFoundException('Deletion request not found');
+    if (request.status !== 'pending') {
+      throw new ConflictException('This deletion request is already processed');
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.clientDeletionRequest.updateMany({
+        where: { id: requestId, tenantId: actor.tenantId, status: 'pending' },
+        data: {
+          status: 'approved',
+          approvedById: actor.id,
+          approvedAt: new Date(),
+        },
+      });
+      if (claimed.count === 0) {
+        throw new ConflictException('This deletion request is already processed');
+      }
+
+      await tx.client.update({
+        where: { id: request.clientId },
+        data: { status: 'archived', isOnline: false },
+      });
+
+      const updated = await tx.clientDeletionRequest.findUniqueOrThrow({
+        where: { id: requestId },
+        include: {
+          approvedBy: { select: { id: true, name: true, loginId: true, role: { select: { name: true } } } },
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          tenantId: actor.tenantId,
+          actorId: actor.id,
+          action: 'client.deletion_approve',
+          entityType: 'client',
+          entityId: request.clientId,
+          after: JSON.stringify({ requestId, note: note ?? null }),
+        },
+      });
+
+      return updated;
+    });
+  }
+
+  async rejectDeletion(actor: AuthUser, requestId: string, note?: string) {
+    const request = await this.prisma.clientDeletionRequest.findFirst({
+      where: { id: requestId, tenantId: actor.tenantId },
+    });
+    if (!request) throw new NotFoundException('Deletion request not found');
+    if (request.status !== 'pending') {
+      throw new ConflictException('This deletion request is already processed');
+    }
+
+    const updated = await this.prisma.clientDeletionRequest.update({
+      where: { id: requestId },
+      data: {
+        status: 'rejected',
+        approvedById: actor.id,
+        approvedAt: new Date(),
+      },
+      include: {
+        approvedBy: { select: { id: true, name: true, loginId: true, role: { select: { name: true } } } },
+      },
+    });
+
+    await this.audit(actor, 'client.deletion_reject', request.clientId, {
+      requestId,
+      note: note ?? null,
+    });
+
+    return updated;
   }
 
   async loginHistory(actor: AuthUser, id: string) {

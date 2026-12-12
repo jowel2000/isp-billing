@@ -56,7 +56,13 @@ export function ClientProfileModal({
       >
         <div className="live-modal-head">
           <div className="client-profile-title">
-            <span className="demo-avatar">{client.name.slice(0, 2).toUpperCase()}</span>
+            <span className="demo-avatar">
+              {client.photoPath ? (
+                <img src={client.photoPath} alt="" />
+              ) : (
+                client.name.slice(0, 2).toUpperCase()
+              )}
+            </span>
             <div>
               <h3>{client.name}</h3>
               <p>

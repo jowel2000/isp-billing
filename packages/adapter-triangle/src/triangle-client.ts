@@ -226,6 +226,22 @@ export class TriangleClient {
     return data ?? text ?? { status };
   }
 
+  /**
+   * POST /api/v1/clients/immediate — create and activate a client instantly.
+   * Verified against the panel's Add Client service.
+   */
+  async createClientImmediate(payload: {
+    client_id: string;
+    client_password: string;
+    package_id: number | string;
+    package_base_price: number;
+    contact_name: string;
+    client_mobile: string;
+    area_id: string | number;
+  }): Promise<unknown> {
+    return this.post('/api/v1/clients/immediate', payload);
+  }
+
   /** GET /api/v1/clients/recharge-info/{uuid} — balance + duration options. */
   async getRechargeInfo(uuid: string): Promise<unknown> {
     return this.get(`/api/v1/clients/recharge-info/${encodeURIComponent(uuid)}`);
@@ -360,6 +376,21 @@ export class TriangleClient {
       if (typeof token === 'string') return token;
     }
     return null;
+  }
+
+  private async post(path: string, body: unknown): Promise<unknown> {
+    const { data, status, text } = await this.request(path, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+    if (status >= 400) {
+      throw new TriangleApiError(
+        `Upstream request failed (${status})`,
+        status,
+        data ?? text,
+      );
+    }
+    return data ?? text;
   }
 
   private async get(

@@ -6,6 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import bcrypt from 'bcryptjs';
+import { normalizePhotoData } from '../common/photo';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AuthUser } from '../auth/types/auth-user';
 import { CreateUserDto } from './dto/create-user.dto';
@@ -20,6 +21,7 @@ const SAFE_USER_SELECT = {
   loginId: true,
   userCode: true,
   email: true,
+  photoPath: true,
   status: true,
   lastLoginAt: true,
   createdAt: true,
@@ -168,6 +170,9 @@ export class UsersService {
         ...(dto.mobile !== undefined ? { mobile: dto.mobile } : {}),
         ...(dto.loginId !== undefined ? { loginId: dto.loginId } : {}),
         ...(dto.email !== undefined ? { email: dto.email } : {}),
+        ...(dto.photoData !== undefined
+          ? { photoPath: normalizePhotoData(dto.photoData) }
+          : {}),
       },
       select: SAFE_USER_SELECT,
     });
@@ -239,6 +244,7 @@ export class UsersService {
         mobile: dto.mobile,
         loginId: dto.loginId,
         userCode,
+        photoPath: normalizePhotoData(dto.photoData) ?? null,
         passwordHash,
         roleId: role.id,
         areaScopes: areaIds.length

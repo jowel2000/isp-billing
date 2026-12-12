@@ -11,10 +11,16 @@ import {
 } from '@nestjs/common';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { RequirePermissions } from '../auth/decorators/permissions.decorator';
+import { RequireRoles } from '../auth/decorators/roles.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
 import type { AuthUser } from '../auth/types/auth-user';
 import { ClientsService } from './clients.service';
+import {
+  RequestClientDeletionDto,
+  ReviewClientDeletionDto,
+} from './dto/client-deletion.dto';
 import { CreateClientDto } from './dto/create-client.dto';
 import { ListClientsDto } from './dto/list-clients.dto';
 import { ResetClientPasswordDto } from './dto/reset-client-password.dto';
@@ -46,6 +52,53 @@ export class ClientsController {
     @Query('areaId') areaId?: string,
   ) {
     return this.clientsService.stats(user, areaId);
+  }
+
+  @Get('deletion-requests')
+  @RequirePermissions('clients.delete')
+  listDeletionRequests(
+    @CurrentUser() user: AuthUser,
+    @Query('status') status?: string,
+  ) {
+    return this.clientsService.listDeletionRequests(user, status);
+  }
+
+  @Post('deletion-requests/:requestId/approve')
+  @RequirePermissions('clients.delete')
+  approveDeletion(
+    @CurrentUser() user: AuthUser,
+    @Param('requestId') requestId: string,
+    @Body() dto: ReviewClientDeletionDto,
+  ) {
+    return this.clientsService.approveDeletion(user, requestId, dto.note);
+  }
+
+  @Post('deletion-requests/:requestId/reject')
+  @RequirePermissions('clients.delete')
+  rejectDeletion(
+    @CurrentUser() user: AuthUser,
+    @Param('requestId') requestId: string,
+    @Body() dto: ReviewClientDeletionDto,
+  ) {
+    return this.clientsService.rejectDeletion(user, requestId, dto.note);
+  }
+
+  @Post(':id/provision-upstream')
+  @UseGuards(RolesGuard)
+  @RequireRoles('super_admin', 'admin')
+  @RequirePermissions('clients.edit')
+  provisionUpstream(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.clientsService.provisionUpstream(user, id);
+  }
+
+  @Post(':id/deletion-request')
+  @RequirePermissions('clients.request_delete')
+  requestDeletion(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: RequestClientDeletionDto,
+  ) {
+    return this.clientsService.requestDeletion(user, id, dto.reason);
   }
 
   @Get(':id/recharge-history')

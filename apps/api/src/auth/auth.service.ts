@@ -344,6 +344,7 @@ export class AuthService {
       name: user.name,
       mobile: user.mobile,
       email: user.email,
+      photoPath: user.photoPath ?? null,
       role: user.role.name,
       roleLevel: user.role.level,
       permissions: [...permissions],

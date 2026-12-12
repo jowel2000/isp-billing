@@ -5,6 +5,7 @@ import {
   IsOptional,
   IsString,
   Matches,
+  MaxLength,
   Min,
 } from 'class-validator';
 
@@ -31,7 +32,12 @@ export class UpdateClientDto {
   address?: string;
 
   @IsOptional()
-  @IsIn(['active', 'inactive', 'expired', 'free', 'removed'])
+  @IsString()
+  @MaxLength(1_500_000)
+  photoData?: string;
+
+  @IsOptional()
+  @IsIn(['active', 'inactive', 'expired', 'free', 'archived', 'removed'])
   status?: string;
 
   @IsOptional()

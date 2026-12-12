@@ -31,6 +31,11 @@ export class CreateUserDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(1_500_000)
+  photoData?: string;
+
+  @IsOptional()
+  @IsString()
   roleName?: string;
 
   @IsOptional()

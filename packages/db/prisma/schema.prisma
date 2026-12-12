@@ -50,6 +50,7 @@ model Tenant {
   packageChangeEvents PackageChangeEvent[]
   tickets             Ticket[]
   errorLogs           ErrorLog[]
+  clientDeletionRequests ClientDeletionRequest[]
 }
 
 model User {
@@ -62,6 +63,7 @@ model User {
   loginId      String?
   userCode     String?
   email        String?
+  photoPath    String?
   passwordHash String
   roleId       String
   role         Role    @relation(fields: [roleId], references: [id])
@@ -85,6 +87,8 @@ model User {
   ticketsAssigned    Ticket[] @relation("TicketAssignee")
   ticketsCreated     Ticket[] @relation("TicketCreator")
   ticketNotes        TicketNote[] @relation("TicketNoteAuthor")
+  clientDeletionRequests ClientDeletionRequest[] @relation("DeletionRequester")
+  clientDeletionApprovals ClientDeletionRequest[] @relation("DeletionApprover")
 
   @@unique([tenantId, mobile])
   @@unique([tenantId, loginId])
@@ -260,12 +264,38 @@ model Client {
   packageChangeRequests PackageChangeRequest[]
   packageChangeEvents PackageChangeEvent[]
   tickets        Ticket[]
+  deletionRequests ClientDeletionRequest[]
 
   @@unique([tenantId, paymentCode])
   @@index([tenantId, mobile])
   @@index([tenantId, areaId])
   @@index([tenantId, upstreamId])
   @@index([tenantId, status])
+}
+
+model ClientDeletionRequest {
+  id       String @id @default(cuid())
+  tenantId String
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  clientId String
+  client   Client @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  status String @default("pending")
+  reason String?
+
+  requestedById String
+  requestedBy   User   @relation("DeletionRequester", fields: [requestedById], references: [id])
+  approvedById  String?
+  approvedBy    User?  @relation("DeletionApprover", fields: [approvedById], references: [id])
+
+  approvedAt DateTime?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([tenantId, status])
+  @@index([tenantId, clientId])
+  @@map("client_deletion_requests")
 }
 
 model ClientBillingProfile {

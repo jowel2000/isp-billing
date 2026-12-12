@@ -2,6 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import { Icon } from '@/components/icon';
+import { fileToAvatarDataUrl } from '@/lib/avatar-image';
 import { useI18n } from '@/lib/i18n';
 import { useLiveAuth } from '@/lib/live-auth';
 import { beginImpersonation } from '@/lib/impersonation';
@@ -79,7 +80,13 @@ export default function LiveUsersPage() {
   const [addError, setAddError] = useState('');
   const [addSubmitting, setAddSubmitting] = useState(false);
   const [editUser, setEditUser] = useState<ManagedUser | null>(null);
-  const [editForm, setEditForm] = useState({ name: '', loginId: '', mobile: '' });
+  const [editForm, setEditForm] = useState({
+    name: '',
+    loginId: '',
+    mobile: '',
+    photoData: '',
+  });
+  const [editPhotoError, setEditPhotoError] = useState('');
   const [editError, setEditError] = useState('');
   const [editSaving, setEditSaving] = useState(false);
   const [permUser, setPermUser] = useState<ManagedUser | null>(null);
@@ -201,7 +208,9 @@ export default function LiveUsersPage() {
       name: target.name,
       loginId: target.loginId ?? '',
       mobile: target.mobile,
+      photoData: target.photoPath ?? '',
     });
+    setEditPhotoError('');
     setEditError('');
   }
 
@@ -215,6 +224,11 @@ export default function LiveUsersPage() {
         name: editForm.name.trim(),
         loginId: editForm.loginId.trim(),
         mobile: editForm.mobile.trim(),
+        ...(editForm.photoData
+          ? { photoData: editForm.photoData }
+          : editUser.photoPath
+            ? { photoData: '' }
+            : {}),
       });
       setToast({ message: 'ইউজার আপডেট হয়েছে।' });
       setEditUser(null);
@@ -539,16 +553,27 @@ export default function LiveUsersPage() {
                   return (
                     <tr key={managedUser.id}>
                       <td>
-                        <span className="demo-cell-main">{managedUser.name}</span>
-                        <span className="demo-cell-sub">
-                          {managedUser.loginId ? (
-                            <>
-                              <span data-no-translate>@{managedUser.loginId}</span>
-                              {' · '}
-                            </>
-                          ) : null}
-                          {managedUser.mobile}
-                        </span>
+                        <div className="live-client-name">
+                          <span className="demo-avatar-sm">
+                            {managedUser.photoPath ? (
+                              <img src={managedUser.photoPath} alt="" />
+                            ) : (
+                              managedUser.name.slice(0, 2).toUpperCase()
+                            )}
+                          </span>
+                          <div>
+                            <span className="demo-cell-main">{managedUser.name}</span>
+                            <span className="demo-cell-sub">
+                              {managedUser.loginId ? (
+                                <>
+                                  <span data-no-translate>@{managedUser.loginId}</span>
+                                  {' · '}
+                                </>
+                              ) : null}
+                              {managedUser.mobile}
+                            </span>
+                          </div>
+                        </div>
                       </td>
                       <td className="mono">{managedUser.userCode ?? '—'}</td>
                       <td>
@@ -783,6 +808,51 @@ export default function LiveUsersPage() {
 
             <form onSubmit={onSaveEdit}>
               <div className="live-form-grid">
+                <div className="live-field full">
+                  <label htmlFor="edit-photo">প্রোফাইল ছবি</label>
+                  <div className="avatar-upload-row">
+                    <span className="demo-avatar avatar-preview">
+                      {editForm.photoData ? (
+                        <img src={editForm.photoData} alt="" />
+                      ) : (
+                        (editForm.name || 'U').slice(0, 2).toUpperCase()
+                      )}
+                    </span>
+                    <input
+                      id="edit-photo"
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      onChange={async (event) => {
+                        const file = event.target.files?.[0];
+                        if (!file) return;
+                        setEditPhotoError('');
+                        try {
+                          const photoData = await fileToAvatarDataUrl(file);
+                          setEditForm((current) => ({ ...current, photoData }));
+                        } catch (err) {
+                          setEditPhotoError(
+                            err instanceof Error ? err.message : 'ছবি প্রসেস করা যায়নি',
+                          );
+                        }
+                      }}
+                    />
+                    {editForm.photoData ? (
+                      <button
+                        className="demo-btn ghost sm"
+                        type="button"
+                        onClick={() =>
+                          setEditForm((current) => ({ ...current, photoData: '' }))
+                        }
+                      >
+                        ছবি সরান
+                      </button>
+                    ) : null}
+                  </div>
+                  {editPhotoError ? (
+                    <small className="live-error">{editPhotoError}</small>
+                  ) : null}
+                </div>
+
                 <div className="live-field">
                   <label htmlFor="edit-name">নাম *</label>
                   <input

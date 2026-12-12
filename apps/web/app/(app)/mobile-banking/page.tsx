@@ -165,7 +165,16 @@ export default function MobileBankingPage() {
   const [savingBkash, setSavingBkash] = useState(false);
   const [toast, setToast] = useState<{ message: string; error?: boolean } | null>(null);
 
-  const canManage = user?.permissions.includes('settings.payment') ?? false;
+  const canAccess =
+    user?.role === 'super_admin' ||
+    (user?.permissions.includes('mobile_banking.access') ?? false);
+  const canManage = canAccess;
+
+  useEffect(() => {
+    if (user && !canAccess) {
+      window.location.replace('/dashboard');
+    }
+  }, [user, canAccess]);
 
   useEffect(() => {
     if (!toast) return;
@@ -174,6 +183,10 @@ export default function MobileBankingPage() {
   }, [toast]);
 
   const load = useCallback(async () => {
+    if (!canAccess) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       const [gateways, bkashSettings] = await Promise.all([
@@ -198,7 +211,7 @@ export default function MobileBankingPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [canAccess]);
 
   useEffect(() => {
     load();

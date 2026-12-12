@@ -2141,6 +2141,71 @@ export class UpstreamSyncService implements OnModuleInit {
   }
 
   /**
+   * Create/activate a client on the Triangle panel. Used right after a local
+   * client is created so both systems stay in step.
+   */
+  async provisionClient(
+    tenantId: string,
+    input: {
+      name: string;
+      mobile: string;
+      pppoeUsername: string;
+      pppoePassword: string;
+      areaUpstreamId: string;
+      packageUpstreamId: string;
+      monthlyBillPaisa: number;
+    },
+  ): Promise<{ upstreamUuid: string; upstreamId: string | null }> {
+    const client = this.newClient();
+    const activated = await this.activateLatestSession(tenantId, client);
+    if (!activated) {
+      throw new Error(
+        'UPSTREAM_SESSION_REQUIRED: refresh/OTP the upstream session before provisioning',
+      );
+    }
+    const { username, password } = this.credentials;
+    client.restoreCredentials(username, password);
+
+    const response = await client.createClientImmediate({
+      client_id: input.pppoeUsername,
+      client_password: input.pppoePassword,
+      package_id: input.packageUpstreamId,
+      package_base_price: Math.max(0, Math.round(input.monthlyBillPaisa / 100)),
+      contact_name: input.name,
+      client_mobile: input.mobile,
+      area_id: input.areaUpstreamId,
+    });
+
+    const record =
+      response && typeof response === 'object'
+        ? (response as Record<string, unknown>)
+        : {};
+    if (record.success === false) {
+      throw new Error(
+        String(record.message ?? record.payload ?? 'Upstream client creation failed'),
+      );
+    }
+    const payload =
+      record.payload && typeof record.payload === 'object'
+        ? (record.payload as Record<string, unknown>)
+        : record;
+    const data =
+      payload.data && typeof payload.data === 'object'
+        ? (payload.data as Record<string, unknown>)
+        : payload;
+
+    const upstreamUuid = str(data.uuid ?? data.client_uuid);
+    if (!upstreamUuid) {
+      throw new Error('UPSTREAM_CREATE_NO_UUID: panel did not return a client uuid');
+    }
+
+    return {
+      upstreamUuid,
+      upstreamId: str(data.id ?? data.client_id) || null,
+    };
+  }
+
+  /**
    * Read-only upstream snapshot used by the package-change request modal and
    * verification worker. It never mutates the upstream panel.
    */

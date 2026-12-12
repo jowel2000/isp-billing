@@ -16,7 +16,7 @@ export class ListClientsDto {
   limit?: number = 20;
 
   @IsOptional()
-  @IsIn(['active', 'inactive', 'expired', 'free', 'removed'])
+  @IsIn(['active', 'inactive', 'expired', 'free', 'archived', 'removed'])
   status?: string;
 
   @IsOptional()

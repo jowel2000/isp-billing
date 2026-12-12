@@ -17,6 +17,7 @@ import type {
   ApiAreaSummary,
   ApiClient,
   ApiPackage,
+  ClientDeletionRequestRecord,
   ClientStats,
 } from '@/lib/live-api';
 import {
@@ -26,17 +27,23 @@ import {
   getAreas,
   getAreaSummary,
   getClients,
+  getClientDeletionRequests,
   getClientStats,
   getCollectionReport,
   getDueReport,
   getPackages,
+  approveClientDeletion,
+  deleteClient,
   impersonateClient,
+  provisionClientUpstream,
+  rejectClientDeletion,
+  requestClientDeletion,
   revealClient,
   statusTone,
 } from '@/lib/live-api';
 
-const DEFAULT_LIMIT = 10;
-const PAGE_SIZES: PageSize[] = [10, 50, 100, 500, 'all'];
+const DEFAULT_LIMIT = 15;
+const PAGE_SIZES: PageSize[] = [15, 30, 50, 100, 'all'];
 const STATUS_TABS = [
   { label: 'All', value: '' },
   { label: 'Active', value: 'active' },
@@ -107,6 +114,12 @@ export default function LiveClientsPage() {
   const [impersonating, setImpersonating] = useState<string | null>(null);
   const [toast, setToast] = useState<{ message: string; error?: boolean } | null>(null);
   const [billModal, setBillModal] = useState(false);
+  const [deletionRequests, setDeletionRequests] = useState<ClientDeletionRequestRecord[]>([]);
+  const [deleteTarget, setDeleteTarget] = useState<ApiClient | null>(null);
+  const [deleteReason, setDeleteReason] = useState('');
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [requestBusy, setRequestBusy] = useState<string | null>(null);
+  const [showDeletionHistory, setShowDeletionHistory] = useState(false);
 
   const canView = user?.permissions.includes('clients.view') ?? false;
   const canCreate = user?.permissions.includes('clients.create') ?? false;
@@ -117,6 +130,9 @@ export default function LiveClientsPage() {
     user?.permissions.includes('clients.reveal_credentials') ?? false;
   const canRevealNid = user?.permissions.includes('clients.view_nid') ?? false;
   const canRequestPackage = user?.permissions.includes('package_change.request') ?? false;
+  const canDelete = user?.permissions.includes('clients.delete') ?? false;
+  const canRequestDelete =
+    user?.permissions.includes('clients.request_delete') ?? false;
 
   useEffect(() => {
     if (!toast) return;
@@ -149,6 +165,16 @@ export default function LiveClientsPage() {
       if (statsResult.status === 'fulfilled') setStats(statsResult.value);
     });
   }, [reloadKey, areaId]);
+
+  useEffect(() => {
+    if (!canDelete) {
+      setDeletionRequests([]);
+      return;
+    }
+    getClientDeletionRequests('all')
+      .then(setDeletionRequests)
+      .catch(() => setDeletionRequests([]));
+  }, [canDelete, reloadKey]);
 
   useEffect(() => {
     if (!user) return;
@@ -256,6 +282,74 @@ export default function LiveClientsPage() {
   function openEdit(client: ApiClient) {
     setEditing(client);
     setFormMode('edit');
+  }
+
+  function openDelete(client: ApiClient) {
+    setDeleteTarget(client);
+    setDeleteReason('');
+  }
+
+  async function submitDelete() {
+    if (!deleteTarget || deleteBusy) return;
+    setDeleteBusy(true);
+    try {
+      if (canDelete) {
+        await deleteClient(deleteTarget.id);
+        setToast({ message: `${deleteTarget.name} Archive-এ পাঠানো হয়েছে` });
+      } else {
+        const result = await requestClientDeletion(deleteTarget.id, deleteReason);
+        setToast({
+          message: result.alreadyPending
+            ? 'এই client-এর deletion request আগেই pending আছে'
+            : 'Deletion request Admin/Super Admin-এর কাছে পাঠানো হয়েছে',
+        });
+      }
+      setDeleteTarget(null);
+      setDeleteReason('');
+      setReloadKey((value) => value + 1);
+    } catch (err) {
+      setToast({
+        message: err instanceof Error ? err.message : 'Delete request ব্যর্থ',
+        error: true,
+      });
+    } finally {
+      setDeleteBusy(false);
+    }
+  }
+
+  async function onProvisionUpstream(client: ApiClient) {
+    try {
+      await provisionClientUpstream(client.id);
+      setToast({ message: `${client.name} upstream-এ তৈরি হয়েছে` });
+      setReloadKey((value) => value + 1);
+    } catch (err) {
+      setToast({
+        message: err instanceof Error ? err.message : 'Upstream provisioning ব্যর্থ',
+        error: true,
+      });
+    }
+  }
+
+  async function reviewDeletion(requestId: string, action: 'approve' | 'reject') {
+    if (requestBusy) return;
+    setRequestBusy(requestId);
+    try {
+      if (action === 'approve') {
+        await approveClientDeletion(requestId);
+        setToast({ message: 'Client Archive-এ পাঠানো হয়েছে' });
+      } else {
+        await rejectClientDeletion(requestId);
+        setToast({ message: 'Deletion request বাতিল করা হয়েছে' });
+      }
+      setReloadKey((value) => value + 1);
+    } catch (err) {
+      setToast({
+        message: err instanceof Error ? err.message : 'Request review ব্যর্থ',
+        error: true,
+      });
+    } finally {
+      setRequestBusy(null);
+    }
   }
 
   function tabCount(value: string): number | null {
@@ -539,6 +633,76 @@ export default function LiveClientsPage() {
         ) : null}
       </article>
 
+      {canDelete && deletionRequests.length ? (
+        <article className="demo-card deletion-requests-card">
+          <div className="demo-card-head">
+            <div>
+              <h3>Deletion Requests</h3>
+              <p>Staff requests approve বা reject করুন; approved client Archive-এ যাবে।</p>
+            </div>
+            <button
+              className="demo-btn ghost sm"
+              type="button"
+              onClick={() => setShowDeletionHistory((value) => !value)}
+            >
+              {showDeletionHistory ? 'Hide history' : 'Show history'}
+            </button>
+          </div>
+          <div className="deletion-request-list">
+            {deletionRequests
+              .filter((request) => request.status === 'pending' || showDeletionHistory)
+              .slice(0, 20)
+              .map((request) => (
+                <div className="deletion-request-row" key={request.id}>
+                  <div className="deletion-request-main">
+                    <strong>{request.client.name}</strong>{' '}
+                    <span className="mono">
+                      {request.client.paymentCode ?? request.client.publicId}
+                    </span>
+                    <span className="demo-cell-sub">
+                      {request.client.area?.name ?? '—'} · Requested by{' '}
+                      {request.requestedBy.name}
+                      {request.requestedBy.role?.name
+                        ? ` (${request.requestedBy.role.name})`
+                        : ''}
+                    </span>
+                    {request.reason ? (
+                      <span className="deletion-request-reason">{request.reason}</span>
+                    ) : null}
+                  </div>
+                  <div className="deletion-request-actions">
+                    {request.status === 'pending' ? (
+                      <>
+                        <button
+                          className="demo-btn danger sm"
+                          type="button"
+                          disabled={requestBusy === request.id}
+                          onClick={() => reviewDeletion(request.id, 'reject')}
+                        >
+                          Reject
+                        </button>
+                        <button
+                          className="demo-btn primary sm"
+                          type="button"
+                          disabled={requestBusy === request.id}
+                          onClick={() => reviewDeletion(request.id, 'approve')}
+                        >
+                          Approve & Archive
+                        </button>
+                      </>
+                    ) : (
+                      <span className="demo-cell-sub">
+                        {displayStatus(request.status)}
+                        {request.approvedBy ? ` by ${request.approvedBy.name}` : ''}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ))}
+          </div>
+        </article>
+      ) : null}
+
       <article className="demo-card">
         <div className="demo-card-head">
           <div className="demo-toolbar">
@@ -649,7 +813,13 @@ export default function LiveClientsPage() {
                       <tr key={client.id}>
                         <td>
                           <div className="live-client-name">
-                            <span className="demo-avatar-sm">{initials(client.name)}</span>
+                            <span className="demo-avatar-sm">
+                              {client.photoPath ? (
+                                <img src={client.photoPath} alt="" />
+                              ) : (
+                                initials(client.name)
+                              )}
+                            </span>
                             <div>
                               <div className="client-name-line">
                                 <button
@@ -699,84 +869,47 @@ export default function LiveClientsPage() {
                         </td>
                         <td>{formatDate(subscription?.expireAt)}</td>
                         <td>
-                          <div className="live-actions">
-                            <button
-                              className="demo-btn sm"
-                              type="button"
-                              onClick={() => setProfileClient(client)}
-                            >
-                              Profile
-                            </button>
+                          <select
+                            className="demo-select action-select"
+                            value=""
+                            aria-label={`Actions for ${client.name}`}
+                            onChange={(event) => {
+                              const action = event.target.value;
+                              event.target.value = '';
+                              if (action === 'profile') setProfileClient(client);
+                              else if (action === 'package') setPackageClient(client);
+                              else if (action === 'edit') openEdit(client);
+                              else if (action === 'login') void onLoginAsClient(client);
+                              else if (action === 'password') setPasswordClient(client);
+                              else if (action === 'pppoe') openReveal(client, 'pppoe');
+                              else if (action === 'nid') openReveal(client, 'nid');
+                              else if (action === 'delete') openDelete(client);
+                              else if (action === 'provision') void onProvisionUpstream(client);
+                            }}
+                          >
+                            <option value="">Actions</option>
+                            <option value="profile">Profile</option>
                             {canRequestPackage ? (
-                              <button
-                                className="demo-btn sm"
-                                type="button"
-                                onClick={() => setPackageClient(client)}
-                              >
-                                <Icon name="package" size={13} />
-                                Change Package
-                              </button>
+                              <option value="package">Change Package</option>
                             ) : null}
-                            {canEdit ? (
-                              <button
-                                className="demo-btn sm"
-                                type="button"
-                                onClick={() => openEdit(client)}
-                              >
-                                <Icon name="edit" size={13} />
-                                Edit
-                              </button>
-                            ) : null}
-                            {canImpersonate ? (
-                              <button
-                                className="demo-btn sm"
-                                type="button"
-                                disabled={impersonating === client.id}
-                                onClick={() => void onLoginAsClient(client)}
-                                title="Client portal-এ লগইন করুন"
-                              >
-                                <Icon name="logout" size={13} />
-                                {impersonating === client.id ? '…' : 'Login'}
-                              </button>
-                            ) : null}
-                            {canEdit ? (
-                              <button
-                                className="demo-btn sm"
-                                type="button"
-                                onClick={() => setPasswordClient(client)}
-                              >
-                                Reset Password
-                              </button>
-                            ) : null}
+                            {canEdit ? <option value="edit">Edit</option> : null}
+                            {canImpersonate ? <option value="login">Login as Client</option> : null}
+                            {canEdit ? <option value="password">Reset Password</option> : null}
                             {canRevealPppoe && client.hasPppoePassword ? (
-                              <button
-                                className="demo-btn sm"
-                                type="button"
-                                onClick={() => openReveal(client, 'pppoe')}
-                                title="PPPoE password reveal"
-                              >
-                                <Icon name="eye" size={13} />
-                                PPPoE
-                              </button>
+                              <option value="pppoe">Reveal PPPoE</option>
                             ) : null}
                             {canRevealNid && client.hasNid ? (
-                              <button
-                                className="demo-btn sm"
-                                type="button"
-                                onClick={() => openReveal(client, 'nid')}
-                                title="NID reveal"
-                              >
-                                <Icon name="eye" size={13} />
-                                NID
-                              </button>
+                              <option value="nid">Reveal NID</option>
                             ) : null}
-                            {!canEdit &&
-                            !canImpersonate &&
-                            !(canRevealPppoe && client.hasPppoePassword) &&
-                            !(canRevealNid && client.hasNid) ? (
-                              <span className="live-table-muted">—</span>
+                            {canImpersonate && !client.hasUpstreamUuid ? (
+                              <option value="provision">Provision Upstream</option>
                             ) : null}
-                          </div>
+                            {client.status !== 'archived' && (canDelete || canRequestDelete) ? (
+                              <option value="delete">
+                                {canDelete ? 'Delete (Archive)' : 'Request Delete'}
+                              </option>
+                            ) : null}
+                          </select>
                         </td>
                       </tr>
                     );
@@ -1018,6 +1151,75 @@ export default function LiveClientsPage() {
             setToast({ message });
           }}
         />
+      ) : null}
+
+      {deleteTarget ? (
+        <div
+          className="live-modal-backdrop"
+          onMouseDown={() => (!deleteBusy ? setDeleteTarget(null) : null)}
+        >
+          <div
+            className="live-modal"
+            style={{ maxWidth: 480 }}
+            onMouseDown={(event) => event.stopPropagation()}
+          >
+            <div className="live-modal-head">
+              <div>
+                <h3>{canDelete ? 'Client Archive করুন' : 'Deletion Request পাঠান'}</h3>
+                <p>
+                  {deleteTarget.name} · Ref {deleteTarget.paymentCode ?? '—'}
+                </p>
+              </div>
+              <button
+                className="live-modal-close"
+                type="button"
+                disabled={deleteBusy}
+                onClick={() => setDeleteTarget(null)}
+              >
+                <Icon name="close" size={17} />
+              </button>
+            </div>
+            <p className="live-reveal-note" style={{ marginTop: 0 }}>
+              {canDelete
+                ? 'Client Archive list-এ যাবে; invoice, payment ও recharge history অক্ষত থাকবে।'
+                : 'Admin/Super Admin approve করলে client Archive list-এ যাবে।'}
+            </p>
+            {!canDelete ? (
+              <div className="live-field">
+                <label htmlFor="delete-reason">কারণ (ঐচ্ছিক)</label>
+                <textarea
+                  id="delete-reason"
+                  rows={3}
+                  value={deleteReason}
+                  onChange={(event) => setDeleteReason(event.target.value)}
+                  placeholder="কেন এই client delete/archive করা দরকার…"
+                />
+              </div>
+            ) : null}
+            <div className="live-form-actions">
+              <button
+                className="demo-btn"
+                type="button"
+                disabled={deleteBusy}
+                onClick={() => setDeleteTarget(null)}
+              >
+                Cancel
+              </button>
+              <button
+                className="demo-btn danger"
+                type="button"
+                disabled={deleteBusy}
+                onClick={() => void submitDelete()}
+              >
+                {deleteBusy
+                  ? 'Processing…'
+                  : canDelete
+                    ? 'Archive করুন'
+                    : 'Request পাঠান'}
+              </button>
+            </div>
+          </div>
+        </div>
       ) : null}
 
       {toast ? (

@@ -4,6 +4,7 @@ export interface AuthUser {
   name: string;
   mobile: string;
   email: string | null;
+  photoPath?: string | null;
   role: string;
   roleLevel: number;
   permissions: string[];

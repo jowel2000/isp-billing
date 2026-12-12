@@ -39,7 +39,13 @@ export function PortalShell({ children }: { children: React.ReactNode }) {
           <LanguageSwitcher />
           <span className="live-chip">Client</span>
           <div className="demo-user">
-            <span className="demo-avatar">{initials || 'C'}</span>
+            <span className="demo-avatar">
+              {user.photoPath ? (
+                <img src={user.photoPath} alt="" />
+              ) : (
+                initials || 'C'
+              )}
+            </span>
             <div>
               <strong>{user.name}</strong>
               <small>{user.mobile}</small>

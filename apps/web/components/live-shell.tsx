@@ -51,7 +51,7 @@ const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
         href: '/mobile-banking',
         label: 'nav.mobileBanking',
         icon: 'wallet',
-        permission: 'settings.payment',
+        permission: 'mobile_banking.access',
       },
       { href: '/clients', label: 'nav.clients', icon: 'users' },
       {
@@ -426,7 +426,13 @@ export function LiveShell({ children }: { children: React.ReactNode }) {
               <span className="demo-notify-dot" />
             </button>
             <div className="demo-user">
-              <span className="demo-avatar">{initials || 'U'}</span>
+              <span className="demo-avatar">
+                {user.photoPath ? (
+                  <img src={user.photoPath} alt="" />
+                ) : (
+                  initials || 'U'
+                )}
+              </span>
               <div>
                 <strong>{user.name}</strong>
                 <small>{roleLabel}</small>

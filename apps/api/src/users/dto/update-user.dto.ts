@@ -25,4 +25,9 @@ export class UpdateUserDto {
   @IsEmail()
   @MaxLength(120)
   email?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1_500_000)
+  photoData?: string;
 }

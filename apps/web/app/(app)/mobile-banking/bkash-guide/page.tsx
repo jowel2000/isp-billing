@@ -4,15 +4,25 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { Icon } from '@/components/icon';
 import { getBkashSettings } from '@/lib/live-api';
+import { useLiveAuth } from '@/lib/live-auth';
 
 const FALLBACK_WEBHOOK =
   'https://your-domain/api/v1/webhooks/bkash/<tenant-id>';
 
 export default function BkashGuidePage() {
+  const { user } = useLiveAuth();
+  const canAccess =
+    user?.role === 'super_admin' ||
+    (user?.permissions.includes('mobile_banking.access') ?? false);
   const [webhookUrl, setWebhookUrl] = useState(FALLBACK_WEBHOOK);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
+    if (user && !canAccess) {
+      window.location.replace('/dashboard');
+      return;
+    }
+    if (!canAccess) return;
     let active = true;
     getBkashSettings()
       .then((settings) => {
@@ -22,7 +32,7 @@ export default function BkashGuidePage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [user, canAccess]);
 
   async function copyWebhook() {
     try {

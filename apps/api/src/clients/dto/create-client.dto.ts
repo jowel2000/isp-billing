@@ -5,6 +5,7 @@ import {
   IsOptional,
   IsString,
   Matches,
+  MaxLength,
   Min,
   MinLength,
 } from 'class-validator';
@@ -29,6 +30,11 @@ export class CreateClientDto {
   @IsOptional()
   @IsString()
   address?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1_500_000)
+  photoData?: string;
 
   @IsOptional()
   @IsIn(['prepaid', 'postpaid'])

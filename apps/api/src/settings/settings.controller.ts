@@ -1,4 +1,5 @@
 import { Body, Controller, Get, Put, UseGuards } from '@nestjs/common';
+import { RequireAnyPermissions } from '../auth/decorators/any-permissions.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 import { RequireRoles } from '../auth/decorators/roles.decorator';
@@ -54,25 +55,25 @@ export class SettingsController {
   }
 
   @Get('payment')
-  @RequirePermissions('settings.payment')
+  @RequireAnyPermissions('settings.payment', 'mobile_banking.access')
   getPayment(@CurrentUser() user: AuthUser) {
     return this.settingsService.getPayment(user.tenantId);
   }
 
   @Put('payment')
-  @RequirePermissions('settings.payment')
+  @RequireAnyPermissions('settings.payment', 'mobile_banking.access')
   updatePayment(@CurrentUser() user: AuthUser, @Body() dto: UpdatePaymentDto) {
     return this.settingsService.updatePayment(user, dto);
   }
 
   @Get('bkash')
-  @RequirePermissions('settings.payment')
+  @RequireAnyPermissions('settings.payment', 'mobile_banking.access')
   getBkash(@CurrentUser() user: AuthUser) {
     return this.settingsService.getBkash(user.tenantId);
   }
 
   @Put('bkash')
-  @RequirePermissions('settings.payment')
+  @RequireAnyPermissions('settings.payment', 'mobile_banking.access')
   updateBkash(
     @CurrentUser() user: AuthUser,
     @Body() dto: UpdateBkashSettingsDto,

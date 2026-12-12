@@ -6,6 +6,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import { ANY_PERMISSIONS_KEY } from '../decorators/any-permissions.decorator';
 import { PERMISSIONS_KEY } from '../decorators/permissions.decorator';
 import type { AuthUser } from '../types/auth-user';
 
@@ -20,7 +21,13 @@ export class PermissionsGuard implements CanActivate {
         context.getClass(),
       ]) ?? [];
 
-    if (required.length === 0) {
+    const anyRequired =
+      this.reflector.getAllAndOverride<string[]>(ANY_PERMISSIONS_KEY, [
+        context.getHandler(),
+        context.getClass(),
+      ]) ?? [];
+
+    if (required.length === 0 && anyRequired.length === 0) {
       return true;
     }
 
@@ -34,6 +41,15 @@ export class PermissionsGuard implements CanActivate {
     const missing = required.filter((permission) => !user.permissions.includes(permission));
     if (missing.length > 0) {
       throw new ForbiddenException(`Missing permission: ${missing.join(', ')}`);
+    }
+
+    if (
+      anyRequired.length > 0 &&
+      !anyRequired.some((permission) => user.permissions.includes(permission))
+    ) {
+      throw new ForbiddenException(
+        `Missing one of permissions: ${anyRequired.join(', ')}`,
+      );
     }
 
     return true;
